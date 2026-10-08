@@ -1,0 +1,14 @@
+web/node_modules/
+web/npm-debug.log*
+web/.npm/
+web/dist/
+**/build/
+android/.gradle/
+android/local.properties
+vendor/*/.git/
+
+# Local automation captures and native build configuration
+.playwright-cli/
+output/imagegen/
+**/.cxx/
+*.log

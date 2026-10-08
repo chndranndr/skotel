@@ -1,0 +1,3 @@
+Garden sample pack by Mot4i.
+Source: https://github.com/mot4i/garden/tree/e1e1ad2bdb2b09106d3bdd8e076f862c39e9ef13
+The author permits use, sharing, and adaptation provided the source is credited.

@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#222222" />
+    <title>Skotel Strudel editor</title>
+    <link rel="stylesheet" href="./editor.css" />
+  </head>
+  <body>
+    <main class="editor-shell">
+      <header class="toolbar" aria-label="Strudel controls">
+        <span class="app-name">Skotel</span>
+        <button id="play" type="button">Play</button>
+        <button id="update" type="button">Update</button>
+        <button id="pause" type="button">Pause</button>
+        <span id="state" class="state" aria-live="off">Android required</span>
+      </header>
+      <section id="editor" class="editor" aria-label="Strudel code editor"></section>
+      <output id="error" class="error" role="alert" hidden></output>
+    </main>
+    <script src="./editor.js"></script>
+  </body>
+</html>

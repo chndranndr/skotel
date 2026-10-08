@@ -1,0 +1,111 @@
+:root {
+  color-scheme: dark;
+  background: #222;
+  color: #fff;
+  font-family: ui-sans-serif, sans-serif;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  height: 100%;
+  margin: 0;
+  background: #222;
+}
+
+body {
+  min-width: 280px;
+}
+
+.editor-shell {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
+
+.toolbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 52px;
+  padding: 8px 12px;
+  border-bottom: 1px solid #3b3b3b;
+  background: #222;
+}
+
+.app-name {
+  margin-right: 8px;
+  color: #c3e88d;
+  font-family: monospace;
+  font-weight: 700;
+}
+
+button {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid #5a5a5a;
+  border-radius: 6px;
+  background: #2d2d2d;
+  color: #fff;
+  font: inherit;
+  cursor: pointer;
+}
+
+button:hover,
+button:focus-visible {
+  border-color: #c3e88d;
+  outline: 2px solid #c3e88d;
+  outline-offset: 1px;
+}
+
+.state {
+  margin-left: auto;
+  color: #8a9199;
+  font-family: monospace;
+  font-size: 0.85rem;
+}
+
+.editor {
+  min-height: 0;
+  flex: 1;
+  overflow: hidden;
+}
+
+.editor .cm-editor {
+  height: 100%;
+  background: #222;
+  color: #fff;
+  font-size: 18px;
+}
+
+.editor .cm-scroller {
+  overflow: auto;
+}
+
+.error {
+  display: block;
+  padding: 8px 12px;
+  border-top: 1px solid #6d3b3b;
+  background: #321f1f;
+  color: #ffb4ab;
+  white-space: pre-wrap;
+}
+
+[hidden] {
+  display: none !important;
+}
+
+@media (max-width: 480px) {
+  .toolbar {
+    flex-wrap: wrap;
+  }
+
+  .state {
+    width: 100%;
+    margin-left: 0;
+  }
+}

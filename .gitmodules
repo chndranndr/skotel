@@ -1,0 +1,6 @@
+[submodule "vendor/strudel"]
+	path = vendor/strudel
+	url = https://codeberg.org/uzu/strudel.git
+[submodule "vendor/quickjs"]
+	path = vendor/quickjs
+	url = https://github.com/quickjs-ng/quickjs.git

@@ -1,0 +1,87 @@
+{
+  "sourceMap": "vendor/strudel/website/public/vcsl.json",
+  "cdnBase": "https://strudel.b-cdn.net/VCSL/",
+  "correction": "Prefix Membranophones/ to the eight Struck Membranophones paths; retain public instrument keys and order.",
+  "files": [
+    {
+      "key": "tom_mallet",
+      "original": "Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v2_rr1_Mid.wav",
+      "corrected": "Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v2_rr1_Mid.wav",
+      "url": "https://strudel.b-cdn.net/VCSL/Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v2_rr1_Mid.wav",
+      "httpStatus": 200,
+      "contentType": "application/octet-stream",
+      "bytes": 444968,
+      "sha256": "8bb344fbbc163e4a028551b4e9a12ff899e36c01d7d3f8c1ab30646078796497"
+    },
+    {
+      "key": "tom_mallet",
+      "original": "Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v2_rr2_Mid.wav",
+      "corrected": "Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v2_rr2_Mid.wav",
+      "url": "https://strudel.b-cdn.net/VCSL/Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v2_rr2_Mid.wav",
+      "httpStatus": 200,
+      "contentType": "application/octet-stream",
+      "bytes": 462680,
+      "sha256": "fb76f451133cfdc9f66ca6e45cf705be2c5e66191f0cc66c973a720f1418bb0f"
+    },
+    {
+      "key": "tom_mallet",
+      "original": "Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v3_rr1_Mid.wav",
+      "corrected": "Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v3_rr1_Mid.wav",
+      "url": "https://strudel.b-cdn.net/VCSL/Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v3_rr1_Mid.wav",
+      "httpStatus": 200,
+      "contentType": "application/octet-stream",
+      "bytes": 497412,
+      "sha256": "f39c17ddb76504dcab90d0d14bbf2b722eda87eb533401a662a3ef454b76bea0"
+    },
+    {
+      "key": "tom_mallet",
+      "original": "Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v3_rr2_Mid.wav",
+      "corrected": "Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v3_rr2_Mid.wav",
+      "url": "https://strudel.b-cdn.net/VCSL/Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v3_rr2_Mid.wav",
+      "httpStatus": 200,
+      "contentType": "application/octet-stream",
+      "bytes": 460900,
+      "sha256": "835e8c61672c0ab87afab3c65de5c50f168fbebeac4013e2e919d4d7a1f4d360"
+    },
+    {
+      "key": "tom_mallet",
+      "original": "Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v4_rr1_Mid.wav",
+      "corrected": "Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v4_rr1_Mid.wav",
+      "url": "https://strudel.b-cdn.net/VCSL/Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v4_rr1_Mid.wav",
+      "httpStatus": 200,
+      "contentType": "application/octet-stream",
+      "bytes": 462416,
+      "sha256": "a57ac74e93079d72c0cde41ac97391db757a450a167e85f115b7248a726c9b02"
+    },
+    {
+      "key": "tom_mallet",
+      "original": "Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v4_rr2_Mid.wav",
+      "corrected": "Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v4_rr2_Mid.wav",
+      "url": "https://strudel.b-cdn.net/VCSL/Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_HitM_v4_rr2_Mid.wav",
+      "httpStatus": 200,
+      "contentType": "application/octet-stream",
+      "bytes": 493220,
+      "sha256": "9264c223229aeb76b73302d3e6be15e147e6a346f0260556d9a9615b8c52ea0c"
+    },
+    {
+      "key": "tom_mallet",
+      "original": "Struck%20Membranophones/Tom%201/Mallet/TomH_RollM_v1_rr1_Mid.wav",
+      "corrected": "Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_RollM_v1_rr1_Mid.wav",
+      "url": "https://strudel.b-cdn.net/VCSL/Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_RollM_v1_rr1_Mid.wav",
+      "httpStatus": 200,
+      "contentType": "application/octet-stream",
+      "bytes": 2005448,
+      "sha256": "7269f47fdd359a39a32d845fd39b4571a0c04f166c031d8a7edc79a21452f0bf"
+    },
+    {
+      "key": "tom_mallet",
+      "original": "Struck%20Membranophones/Tom%201/Mallet/TomH_RollM_v2_rr1_Mid.wav",
+      "corrected": "Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_RollM_v2_rr1_Mid.wav",
+      "url": "https://strudel.b-cdn.net/VCSL/Membranophones/Struck%20Membranophones/Tom%201/Mallet/TomH_RollM_v2_rr1_Mid.wav",
+      "httpStatus": 200,
+      "contentType": "application/octet-stream",
+      "bytes": 1446552,
+      "sha256": "af079a1666e2292a65cb15f6f01b8c178f42468df41455b1b11a7de38101b0e3"
+    }
+  ]
+}

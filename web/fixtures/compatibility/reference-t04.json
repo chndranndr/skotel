@@ -1,0 +1,99 @@
+{
+  "schemaVersion": 1,
+  "provenance": {
+    "upstreamCommit": "c57320a2dea420c319ef66ce9af3e2b7c46479ba",
+    "checkout": "vendor/strudel",
+    "capturedAtUtc": "2026-10-05T14:03:31.222Z",
+    "sourceHashAlgorithm": "sha256",
+    "sourceHashes": {
+      "packages/core/controls.mjs": "96220abb034a6b67c8de6e0b16993f85ab11cfe37a3d1dceab73550ecedb5fdf",
+      "packages/core/pattern.mjs": "8d4369889361092a12eb3eb2d4b9549a6d1a3ccad9a397cc995beaab2a11face",
+      "packages/mini/mini.mjs": "087f58744f7a36f728a316b7ff2f96d4ceab16225dfbfb6816cc76117032c3c1",
+      "packages/transpiler/plugin-sample.mjs": "1407f358bf4ffc46f482ce853c1fdb5a0ee8934e5b53f790e71c376896d36de3"
+    }
+  },
+  "cases": [
+    {
+      "id": "REF-09-garden-selection",
+      "input": {
+        "source": "$: s(\"bd sd\").bank(\"garden\").n(\"0.5 -1.5\").gain(\"0.2 0.3\")\n$: sound(\"bd:1:0.25 sd:-1:0.3 hh:2:0.35 bd:0.5:0.4\").bank(\"garden\")",
+        "scheduler": {
+          "cps": 1,
+          "timeCycles": 0,
+          "started": false
+        },
+        "queries": [
+          {
+            "begin": 0,
+            "end": 1
+          }
+        ]
+      },
+      "schedulerState": {
+        "cps": 1,
+        "timeCycles": 0,
+        "started": false
+      },
+      "queries": [
+        {
+          "window": {
+            "begin": 0,
+            "end": 1
+          },
+          "events": [
+            { "begin": 0, "end": 0.5, "wholeBegin": 0, "wholeEnd": 0.5, "value": { "s": "bd", "bank": "garden", "n": 0.5, "gain": 0.2 } },
+            { "begin": 0.5, "end": 1, "wholeBegin": 0.5, "wholeEnd": 1, "value": { "s": "sd", "bank": "garden", "n": -1.5, "gain": 0.3 } },
+            { "begin": 0, "end": 0.25, "wholeBegin": 0, "wholeEnd": 0.25, "value": { "s": "bd", "n": 1, "gain": 0.25, "bank": "garden" } },
+            { "begin": 0.25, "end": 0.5, "wholeBegin": 0.25, "wholeEnd": 0.5, "value": { "s": "sd", "n": -1, "gain": 0.3, "bank": "garden" } },
+            { "begin": 0.5, "end": 0.75, "wholeBegin": 0.5, "wholeEnd": 0.75, "value": { "s": "hh", "n": 2, "gain": 0.35, "bank": "garden" } },
+            { "begin": 0.75, "end": 1, "wholeBegin": 0.75, "wholeEnd": 1, "value": { "s": "bd", "n": 0.5, "gain": 0.4, "bank": "garden" } }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "REF-10-garden-playback-controls",
+      "input": {
+        "source": "$: s(\"bd sd hh sd\").note(\"C4 D3 60 C##\").freq(\"440 220 880 660\").speed(\"1 1 -1 0.5\").unit(\"x c x x\").begin(\"0 0.25 0.5 0.125\").end(\"1 0.75 1 0.625\").gain(0.15)\n$: s(\"bd sd\").note(\"C##-2 G8\").gain(0.1)",
+        "scheduler": {
+          "cps": 1,
+          "timeCycles": 0,
+          "started": false
+        },
+        "queries": [
+          {
+            "begin": 0,
+            "end": 2
+          }
+        ]
+      },
+      "schedulerState": {
+        "cps": 1,
+        "timeCycles": 0,
+        "started": false
+      },
+      "queries": [
+        {
+          "window": {
+            "begin": 0,
+            "end": 2
+          },
+          "events": [
+            { "begin": 0, "end": 0.25, "wholeBegin": 0, "wholeEnd": 0.25, "value": { "s": "bd", "note": "C4", "freq": 440, "speed": 1, "unit": "x", "begin": 0, "end": 1, "gain": 0.15 } },
+            { "begin": 1, "end": 1.25, "wholeBegin": 1, "wholeEnd": 1.25, "value": { "s": "bd", "note": "C4", "freq": 440, "speed": 1, "unit": "x", "begin": 0, "end": 1, "gain": 0.15 } },
+            { "begin": 0.25, "end": 0.5, "wholeBegin": 0.25, "wholeEnd": 0.5, "value": { "s": "sd", "note": "D3", "freq": 220, "speed": 1, "unit": "c", "begin": 0.25, "end": 0.75, "gain": 0.15 } },
+            { "begin": 1.25, "end": 1.5, "wholeBegin": 1.25, "wholeEnd": 1.5, "value": { "s": "sd", "note": "D3", "freq": 220, "speed": 1, "unit": "c", "begin": 0.25, "end": 0.75, "gain": 0.15 } },
+            { "begin": 0.5, "end": 0.75, "wholeBegin": 0.5, "wholeEnd": 0.75, "value": { "s": "hh", "note": 60, "freq": 880, "speed": -1, "unit": "x", "begin": 0.5, "end": 1, "gain": 0.15 } },
+            { "begin": 1.5, "end": 1.75, "wholeBegin": 1.5, "wholeEnd": 1.75, "value": { "s": "hh", "note": 60, "freq": 880, "speed": -1, "unit": "x", "begin": 0.5, "end": 1, "gain": 0.15 } },
+            { "begin": 0.75, "end": 1, "wholeBegin": 0.75, "wholeEnd": 1, "value": { "s": "sd", "note": "C##", "freq": 660, "speed": 0.5, "unit": "x", "begin": 0.125, "end": 0.625, "gain": 0.15 } },
+            { "begin": 1.75, "end": 2, "wholeBegin": 1.75, "wholeEnd": 2, "value": { "s": "sd", "note": "C##", "freq": 660, "speed": 0.5, "unit": "x", "begin": 0.125, "end": 0.625, "gain": 0.15 } },
+            { "begin": 0, "end": 0.5, "wholeBegin": 0, "wholeEnd": 0.5, "value": { "s": "bd", "note": "C##-2", "gain": 0.1 } },
+            { "begin": 1, "end": 1.5, "wholeBegin": 1, "wholeEnd": 1.5, "value": { "s": "bd", "note": "C##-2", "gain": 0.1 } },
+            { "begin": 0.5, "end": 1, "wholeBegin": 0.5, "wholeEnd": 1, "value": { "s": "sd", "note": "G8", "gain": 0.1 } },
+            { "begin": 1.5, "end": 2, "wholeBegin": 1.5, "wholeEnd": 2, "value": { "s": "sd", "note": "G8", "gain": 0.1 } }
+          ]
+        }
+      ]
+    }
+  ]
+}

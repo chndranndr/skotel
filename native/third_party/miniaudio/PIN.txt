@@ -1,0 +1,6 @@
+Project: https://github.com/mackron/miniaudio
+Version: v0.11.25
+Commit: 9634bedb5b5a2ca38c1ee7108a9358a4e233f14d
+Files: miniaudio.h and LICENSE from the pinned commit
+Selected license: MIT No Attribution (MIT-0)
+Build use: decoder only, with MA_NO_DEVICE_IO defined

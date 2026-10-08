@@ -1,0 +1,37 @@
+{
+  "name": "@skotel/web",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "node build.mjs",
+    "check": "node check.mjs"
+  },
+  "dependencies": {
+    "@codemirror/autocomplete": "6.18.4",
+    "@codemirror/commands": "6.8.0",
+    "@codemirror/lang-javascript": "6.2.2",
+    "@codemirror/language": "6.10.8",
+    "@codemirror/search": "6.5.8",
+    "@codemirror/state": "6.5.1",
+    "@codemirror/view": "6.36.2",
+    "@lezer/highlight": "1.2.1",
+    "@nanostores/persistent": "0.10.2",
+    "@replit/codemirror-emacs": "6.1.0",
+    "@replit/codemirror-vim": "6.3.0",
+    "@replit/codemirror-vscode-keymap": "6.0.2",
+    "@tonaljs/tonal": "4.10.0",
+    "acorn": "8.14.0",
+    "chord-voicings": "0.0.1",
+    "codemirror-helix": "0.5.0",
+    "escodegen": "2.1.0",
+    "estree-walker": "3.0.3",
+    "fraction.js": "5.2.1",
+    "nanostores": "0.11.3"
+  },
+  "devDependencies": {
+    "esbuild": "0.24.2"
+  },
+  "engines": {
+    "node": ">=18"
+  }
+}
