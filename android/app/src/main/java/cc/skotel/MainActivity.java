@@ -13,6 +13,7 @@ import android.os.Bundle;
 import android.os.IBinder;
 import android.view.ViewGroup;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.Toast;
 import android.webkit.MimeTypeMap;
@@ -125,20 +126,26 @@ public final class MainActivity extends Activity {
     }
 
     private void startSampleBankImport(Uri treeUri, boolean replaceExisting) {
+        startSampleBankImport(treeUri, replaceExisting, "");
+    }
+
+    private void startSampleBankImport(Uri treeUri, boolean replaceExisting, String sourceReference) {
         MediaPlaybackService service = playbackService;
         if (service == null) {
             Toast.makeText(this, "Playback service is unavailable", Toast.LENGTH_LONG).show();
             return;
         }
         Toast.makeText(this, "Importing sample bank…", Toast.LENGTH_SHORT).show();
-        service.importSampleBank(treeUri, replaceExisting, result -> {
-            if (result.conflict) {
+        service.importSampleBank(treeUri, replaceExisting, sourceReference, result -> {
+            if (result.needsSourceReference) {
+                showSourceReferenceDialog(treeUri, replaceExisting);
+            } else if (result.conflict) {
                 new AlertDialog.Builder(this)
                         .setTitle("Sample mapping already exists")
                         .setMessage(result.error)
                         .setNegativeButton("Cancel", null)
                         .setPositiveButton("Replace", (dialog, which) ->
-                                startSampleBankImport(treeUri, true))
+                                startSampleBankImport(treeUri, true, sourceReference))
                         .show();
             } else if (result.ok) {
                 Toast.makeText(this, "Sample bank imported", Toast.LENGTH_LONG).show();
@@ -146,6 +153,34 @@ public final class MainActivity extends Activity {
                 Toast.makeText(this, result.error, Toast.LENGTH_LONG).show();
             }
         });
+    }
+
+    private void showSourceReferenceDialog(Uri treeUri, boolean replaceExisting) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("github:owner/repository or https://…");
+        input.setContentDescription("Original source reference");
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Original source reference")
+                .setMessage("Enter the exact URL or github: reference used by compositions. "
+                        + "Skotel copies the selected local files and does not download them.")
+                .setView(input)
+                .setNegativeButton("Cancel", null)
+                .setPositiveButton("Import", null)
+                .create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(AlertDialog.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    String reference = input.getText() == null ? "" : input.getText().toString().trim();
+                    if (reference.isEmpty()) {
+                        input.setError("Enter the source URL or github: reference used by compositions");
+                        return;
+                    }
+                    dialog.dismiss();
+                    startSampleBankImport(treeUri, replaceExisting, reference);
+                }));
+        dialog.show();
     }
 
     private void startPlaybackService() {

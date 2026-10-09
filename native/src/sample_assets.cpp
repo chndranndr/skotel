@@ -80,7 +80,7 @@ std::string json_string(std::string_view value) {
     return result;
 }
 
-std::string github_http_identity(std::string_view identity) {
+std::string github_http_identity_impl(std::string_view identity) {
     if (identity.size() < 7U || identity.substr(0, 7U) != "github:") {
         return {};
     }
@@ -491,7 +491,7 @@ bool parse_manifest(
         if (!register_identity(original) || !register_identity(lookup)) {
             return false;
         }
-        const std::string derived_lookup = github_http_identity(lookup);
+        const std::string derived_lookup = github_http_identity_impl(lookup);
         return derived_lookup.empty() || register_identity(derived_lookup);
     };
     std::string manifest_version;
@@ -882,6 +882,10 @@ DecodeResult decode_sample(
 
 } // namespace
 
+std::string github_http_identity(std::string_view identity) {
+    return github_http_identity_impl(identity);
+}
+
 bool is_safe_sample_asset_path(std::string_view path) noexcept {
     return safe_relative_path(path);
 }
@@ -1222,7 +1226,7 @@ std::string SampleAssetStore::catalog_json() const {
         const std::string map_object = serialize_map(source);
         emit_map(source.original_reference, map_object);
         emit_map(source.lookup_reference, map_object);
-        emit_map(github_http_identity(source.lookup_reference), map_object);
+        emit_map(github_http_identity_impl(source.lookup_reference), map_object);
     }
     maps_json << '}';
 
@@ -1260,7 +1264,7 @@ std::string SampleAssetStore::catalog_json() const {
         const std::string map_object = object.str();
         emit_alias_map(alias_map.original_reference, map_object);
         emit_alias_map(alias_map.lookup_reference, map_object);
-        emit_alias_map(github_http_identity(alias_map.lookup_reference), map_object);
+        emit_alias_map(github_http_identity_impl(alias_map.lookup_reference), map_object);
     }
     alias_maps_json << '}';
 
@@ -1325,7 +1329,7 @@ std::string SampleAssetStore::catalog_json() const {
         const std::array<std::string, 3> references{
             entry.original_reference,
             entry.lookup_reference,
-            github_http_identity(entry.lookup_reference),
+            github_http_identity_impl(entry.lookup_reference),
         };
         for (std::size_t reference_index = 0; reference_index < references.size(); ++reference_index) {
             const std::string& reference = references[reference_index];

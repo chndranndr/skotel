@@ -567,8 +567,10 @@ bool read_sample_event_identity(
         return false;
     }
     const std::string raw_map = entry->effective_base_reference + "strudel.json";
+    const std::string github_raw_map = github_http_identity(entry->lookup_reference);
     const bool source_matches = source_reference.empty() || source_reference == entry->original_reference ||
-        source_reference == entry->lookup_reference || source_reference == raw_map;
+        source_reference == entry->lookup_reference || source_reference == raw_map ||
+        (!github_raw_map.empty() && source_reference == github_raw_map);
     const bool base_matches = base_reference.empty() || base_reference == entry->original_base_reference ||
         base_reference == entry->effective_base_reference;
     if (entry->map_name != map_name || entry->upstream_map != native_alias ||

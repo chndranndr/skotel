@@ -203,6 +203,11 @@ public final class MediaPlaybackService extends Service {
     }
 
     void importSampleBank(Uri treeUri, boolean replaceExisting, SampleBankCallback callback) {
+        importSampleBank(treeUri, replaceExisting, "", callback);
+    }
+
+    void importSampleBank(
+            Uri treeUri, boolean replaceExisting, String sourceReference, SampleBankCallback callback) {
         final SampleBankImporter.ImportHandle handle;
         synchronized (sampleImportLock) {
             if (sampleImportHandle != null) {
@@ -219,7 +224,7 @@ public final class MediaPlaybackService extends Service {
         }
         if (!submitSampleImport(() -> {
             SampleBankImporter.ImportResult result = sampleBankImporter.importTree(
-                    treeUri, replaceExisting, handle);
+                    treeUri, replaceExisting, sourceReference, handle);
             if (result.ok) {
                 try {
                     SampleBankImporter.CatalogPointer pointer = result.pointer;
@@ -777,6 +782,7 @@ public final class MediaPlaybackService extends Service {
                     .put("importing", false)
                     .put("conflict", result.conflict)
                     .put("cancelled", result.cancelled)
+                    .put("needsSourceReference", result.needsSourceReference)
                     .put("error", result.error)
                     .toString();
         } catch (Exception ignored) {

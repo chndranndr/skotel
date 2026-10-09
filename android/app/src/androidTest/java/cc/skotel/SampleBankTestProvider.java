@@ -17,6 +17,8 @@ import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
 
 /** A deterministic SAF tree used by the import instrumentation scenario. */
 public final class SampleBankTestProvider extends DocumentsProvider {
@@ -25,13 +27,20 @@ public final class SampleBankTestProvider extends DocumentsProvider {
     private static final String AUTHORITY = "cc.skotel.test.samplebank";
     private static final String ROOT = "root";
     private static final String MANIFEST = "manifest";
+    private static final String NOTICE = "notice";
     private static final String SAMPLE = "sample";
+    private static final int RETAINED_CAP_MANIFEST_PADDING_BYTES = 2 * 1024 * 1024;
     private static final String[] MODES = {
-            "valid", "mp3", "second", "wrong-version", "missing", "corrupt", "traversal",
+            "valid", "mp3", "second", "upstream", "upstream-no-base", "upstream-audio-base",
+            "upstream-audio-base-branch",
+            "upstream-missing", "upstream-retained-cap",
+            "wrong-version", "missing", "corrupt", "traversal",
             "unsupported", "cap", "storage-cap", "conflict", "cancel", "storage"};
 
     private byte[] wav;
     private byte[] manifest;
+    private byte[] notice;
+    private final Map<String, byte[]> payloads = new HashMap<>();
 
     @Override
     public boolean onCreate() {
@@ -103,6 +112,10 @@ public final class SampleBankTestProvider extends DocumentsProvider {
         if (rootId.equals(parentDocumentId)) {
             return new DocumentsContract.Path(null, Arrays.asList(parentDocumentId, childDocumentId));
         }
+        if (isDirectoryId(parentDocumentId) && isSampleId(childDocumentId)
+                && samplePath(childDocumentId).startsWith(directoryPath(parentDocumentId) + "/")) {
+            return new DocumentsContract.Path(null, Arrays.asList(parentDocumentId, childDocumentId));
+        }
         throw new FileNotFoundException("unknown sample-bank parent document");
     }
 
@@ -118,10 +131,15 @@ public final class SampleBankTestProvider extends DocumentsProvider {
         }
         if (parentDocumentId.equals(childDocumentId)) {
             return isRootId(parentDocumentId) || isManifestId(parentDocumentId)
-                    || isSampleId(parentDocumentId) || isPaddingId(parentDocumentId);
+                    || isSampleId(parentDocumentId) || isPaddingId(parentDocumentId)
+                    || isDirectoryId(parentDocumentId);
         }
-        return isRootId(parentDocumentId)
-                && (isManifestId(childDocumentId) || isSampleId(childDocumentId) || isPaddingId(childDocumentId));
+        if (isRootId(parentDocumentId)) {
+            return isManifestId(childDocumentId) || isNoticeId(childDocumentId) || isSampleId(childDocumentId)
+                    || isPaddingId(childDocumentId) || isDirectoryId(childDocumentId);
+        }
+        return isDirectoryId(parentDocumentId) && isSampleId(childDocumentId)
+                && samplePath(childDocumentId).startsWith(directoryPath(parentDocumentId) + "/");
     }
 
     @Override
@@ -135,11 +153,28 @@ public final class SampleBankTestProvider extends DocumentsProvider {
         } : projection;
         MatrixCursor cursor = new MatrixCursor(columns);
         String mode = modeForDocument(parentDocumentId);
-        if (mode == null || !isRootId(parentDocumentId)) {
+        if (mode == null || (!isRootId(parentDocumentId) && !isDirectoryId(parentDocumentId))) {
             return cursor;
         }
         rebuild(mode);
-        addDocument(cursor, columns, manifestId(mode), "manifest.tsv", "text/tab-separated-values", manifest.length);
+        if (isDirectoryId(parentDocumentId)) {
+            String directory = directoryPath(parentDocumentId);
+            for (String path : payloads.keySet()) {
+                if (path.startsWith(directory + "/")) {
+                    String remainder = path.substring(directory.length() + 1);
+                    if (remainder.indexOf('/') < 0) {
+                        addDocument(cursor, columns, sampleId(mode, path), remainder,
+                                "audio/wav", payloads.get(path).length);
+                    }
+                }
+            }
+            return cursor;
+        }
+        addDocument(cursor, columns, manifestId(mode), isUpstreamMode(mode) ? "strudel.json" : "manifest.tsv",
+                isUpstreamMode(mode) ? "application/json" : "text/tab-separated-values", manifest.length);
+        if (isUpstreamMode(mode)) {
+            addDocument(cursor, columns, noticeId(mode), "NOTICE.txt", "text/plain", notice.length);
+        }
         if ("storage-cap".equals(mode)) {
             // Every reported file is referenced by the generated manifest.
             // The provider reports complete metadata just below the per-file
@@ -150,6 +185,13 @@ public final class SampleBankTestProvider extends DocumentsProvider {
                 addDocument(cursor, columns, paddingId(mode, index),
                         "padding-" + index + ".wav", "audio/wav", paddingBytes);
             }
+        } else if (isUpstreamMode(mode)) {
+            addDocument(cursor, columns, directoryId(mode, "garden_bd"),
+                    "garden_bd", DocumentsContract.Document.MIME_TYPE_DIR, -1);
+            addDocument(cursor, columns, directoryId(mode, "garden_sd"),
+                    "garden_sd", DocumentsContract.Document.MIME_TYPE_DIR, -1);
+            addDocument(cursor, columns, directoryId(mode, "garden_hh"),
+                    "garden_hh", DocumentsContract.Document.MIME_TYPE_DIR, -1);
         } else {
             addDocument(cursor, columns, sampleId(mode), payloadName(), mimeForPayload(), wav.length);
         }
@@ -167,14 +209,25 @@ public final class SampleBankTestProvider extends DocumentsProvider {
         byte[] bytes;
         if (isManifestId(documentId)) {
             bytes = manifest;
+        } else if (isNoticeId(documentId)) {
+            bytes = notice;
         } else if (isSampleId(documentId) || isPaddingId(documentId)) {
-            if ("storage".equals(SampleBankTestProvider.mode)) {
+            // DocumentsUI may query another fixture root between listing and
+            // opening this document. The document ID is the authoritative
+            // fixture selection for this callback; do not rely on provider
+            // process-global state when exercising the storage failure path.
+            if ("storage".equals(fixtureMode)) {
                 throw new IllegalStateException("fixture storage failure");
             }
-            bytes = wav;
+            String path = samplePath(documentId);
+            bytes = payloads.get(path);
+            if (bytes == null) {
+                bytes = wav;
+            }
         } else {
             throw new IllegalArgumentException("unknown sample fixture document");
         }
+        final byte[] payloadBytes = bytes;
         boolean delayPayloadForCancellation = "cancel".equals(fixtureMode);
         final ParcelFileDescriptor[] pipe;
         try {
@@ -185,9 +238,11 @@ public final class SampleBankTestProvider extends DocumentsProvider {
         new Thread(() -> {
             try (OutputStream output = new ParcelFileDescriptor.AutoCloseOutputStream(pipe[1])) {
                 if (delayPayloadForCancellation) {
-                    Thread.sleep(500L);
+                    // Leave a deterministic cancellation window after the real
+                    // picker returns and before the payload becomes readable.
+                    Thread.sleep(2000L);
                 }
-                output.write(bytes);
+                output.write(payloadBytes);
             } catch (InterruptedException exception) {
                 Thread.currentThread().interrupt();
             } catch (IOException ignored) {
@@ -212,10 +267,19 @@ public final class SampleBankTestProvider extends DocumentsProvider {
         if (isRootId(documentId)) {
             addDocument(cursor, columns, documentId, "Sample bank fixture (" + mode + ")",
                     DocumentsContract.Document.MIME_TYPE_DIR, -1);
+        } else if (isDirectoryId(documentId)) {
+            addDocument(cursor, columns, documentId, directoryPath(documentId),
+                    DocumentsContract.Document.MIME_TYPE_DIR, -1);
         } else if (isManifestId(documentId)) {
-            addDocument(cursor, columns, documentId, "manifest.tsv", "text/tab-separated-values", manifest.length);
+            addDocument(cursor, columns, documentId, isUpstreamMode(mode) ? "strudel.json" : "manifest.tsv",
+                    isUpstreamMode(mode) ? "application/json" : "text/tab-separated-values", manifest.length);
+        } else if (isNoticeId(documentId)) {
+            addDocument(cursor, columns, documentId, "NOTICE.txt", "text/plain", notice.length);
         } else if (isSampleId(documentId)) {
-            addDocument(cursor, columns, documentId, payloadName(), mimeForPayload(), wav.length);
+            String path = samplePath(documentId);
+            byte[] payload = payloads.get(path);
+            String name = path.substring(path.lastIndexOf('/') + 1);
+            addDocument(cursor, columns, documentId, name, "audio/wav", payload == null ? wav.length : payload.length);
         } else if (isPaddingId(documentId)) {
             int index = Integer.parseInt(documentId.substring(documentId.lastIndexOf(':') + 1));
             addDocument(cursor, columns, documentId, "padding-" + index + ".wav", "audio/wav",
@@ -262,7 +326,24 @@ public final class SampleBankTestProvider extends DocumentsProvider {
             throw new IllegalArgumentException("unknown sample-bank test fixture mode");
         }
         mode = requestedMode;
+        payloads.clear();
+        notice = null;
         wav = "mp3".equals(mode) ? tinyMp3() : tinyWav();
+        if (isUpstreamMode(mode)) {
+            payloads.put("garden_bd/kick01.wav", gardenAsset("samples/garden/garden_bd/kick01.wav"));
+            payloads.put("garden_bd/kick02.wav", gardenAsset("samples/garden/garden_bd/kick02.wav"));
+            payloads.put("garden_sd/snare01.wav", gardenAsset("samples/garden/garden_sd/snare01.wav"));
+            payloads.put("garden_hh/hihat01.wav", gardenAsset("samples/garden/garden_hh/hihat01.wav"));
+            manifest = "upstream-missing".equals(mode)
+                    ? upstreamMissingManifest()
+                    : "upstream-retained-cap".equals(mode)
+                            ? paddedUpstreamManifest()
+                    : upstreamManifest(upstreamBaseForMode(mode),
+                            "upstream-audio-base-branch".equals(mode) ? "garden_branch" : "");
+            notice = gardenAsset("samples/garden/NOTICE.txt");
+            return;
+        }
+        payloads.put(payloadName(), wav);
         boolean second = "second".equals(mode);
         boolean cancel = "cancel".equals(mode);
         String bankName = second ? "snare-two" : (cancel ? "kit-cancel" : "kit");
@@ -333,6 +414,91 @@ public final class SampleBankTestProvider extends DocumentsProvider {
         manifest = (header + entry + suffix).getBytes(StandardCharsets.UTF_8);
     }
 
+    /**
+     * Reduced Mot4i Garden fixture from commit e1e1ad2bdb2b09106d3bdd8e076f862c39e9ef13.
+     * The provider exposes four locally packaged WAV files and NOTICE.txt; it
+     * intentionally does not claim to import the full upstream bank.
+     */
+    private byte[] upstreamManifest(String audioBase) {
+        return upstreamManifest(audioBase, "");
+    }
+
+    private byte[] upstreamManifest(String audioBase, String mapPrefix) {
+        boolean includeBase = !audioBase.isEmpty();
+        String bd = mapPrefix.isEmpty() ? "garden_bd" : mapPrefix + "_bd";
+        String sd = mapPrefix.isEmpty() ? "garden_sd" : mapPrefix + "_sd";
+        String hh = mapPrefix.isEmpty() ? "garden_hh" : mapPrefix + "_hh";
+        return ("{\n"
+                + (includeBase ? "  \"_base\": \"" + audioBase + "\",\n" : "")
+                + "  \"" + bd + "\": [\"garden_bd/kick01.wav\", \"garden_bd/kick02.wav\"],\n"
+                + "  \"" + sd + "\": {"
+                + (includeBase ? "\"_base\": \"" + audioBase + "\", " : "")
+                + "\"C3\": \"garden_sd/snare01.wav\"},\n"
+                + "  \"" + hh + "\": \"garden_hh/hihat01.wav\"\n"
+                + "}\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    private byte[] upstreamMissingManifest() {
+        return ("{\n"
+                + "  \"garden_bd\": [\"garden_bd/kick01.wav\", \"garden_bd/missing.wav\"]\n"
+                + "}\n").getBytes(StandardCharsets.UTF_8);
+    }
+
+    /**
+     * Keeps the logical upstream map small while making the unretained source
+     * manifest much larger than the generated v3 catalog. This fixture catches
+     * accounting that subtracts input JSON bytes even though only the generated
+     * manifest is retained.
+     */
+    private byte[] paddedUpstreamManifest() {
+        byte[] base = upstreamManifest(upstreamBaseForMode("upstream"));
+        ByteArrayOutputStream output = new ByteArrayOutputStream(
+                base.length + RETAINED_CAP_MANIFEST_PADDING_BYTES);
+        try {
+            output.write(base);
+            byte[] padding = new byte[RETAINED_CAP_MANIFEST_PADDING_BYTES];
+            Arrays.fill(padding, (byte) ' ');
+            output.write(padding);
+        } catch (IOException exception) {
+            throw new AssertionError("could not build padded upstream fixture", exception);
+        }
+        return output.toByteArray();
+    }
+
+    private static String upstreamBaseForMode(String value) {
+        if ("upstream-audio-base".equals(value)
+                || "upstream-audio-base-branch".equals(value)) {
+            return "https://cdn.example.invalid/garden-audio/";
+        }
+        return "upstream".equals(value) || "upstream-retained-cap".equals(value)
+                ? "https://raw.githubusercontent.com/mot4i/garden/main/" : "";
+    }
+
+    private static boolean isUpstreamMode(String value) {
+        return "upstream".equals(value) || "upstream-no-base".equals(value)
+                || "upstream-audio-base".equals(value)
+                || "upstream-audio-base-branch".equals(value)
+                || "upstream-missing".equals(value)
+                || "upstream-retained-cap".equals(value);
+    }
+
+    private byte[] gardenAsset(String path) {
+        try {
+            android.content.Context target = getContext().createPackageContext("cc.skotel", 0);
+            try (InputStream input = target.getAssets().open(path);
+                 ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    output.write(buffer, 0, read);
+                }
+                return output.toByteArray();
+            }
+        } catch (Exception exception) {
+            throw new IllegalStateException("Garden test payload could not be read: " + path, exception);
+        }
+    }
+
     private String payloadName() {
         return "unsupported".equals(mode)
                 ? "kick.ogg"
@@ -363,8 +529,34 @@ public final class SampleBankTestProvider extends DocumentsProvider {
         return MANIFEST + ":" + mode;
     }
 
+    private static String noticeId(String mode) {
+        return NOTICE + ":" + mode;
+    }
+
     private static String sampleId(String mode) {
         return SAMPLE + ":" + mode;
+    }
+
+    private static String sampleId(String mode, String path) {
+        return SAMPLE + ":" + mode + ":" + path;
+    }
+
+    private static String samplePath(String documentId) {
+        String prefix = SAMPLE + ":";
+        String remainder = documentId.substring(prefix.length());
+        int separator = remainder.indexOf(':');
+        return separator < 0 ? remainder : remainder.substring(separator + 1);
+    }
+
+    private static String directoryId(String mode, String path) {
+        return "dir:" + mode + ":" + path;
+    }
+
+    private static String directoryPath(String documentId) {
+        String prefix = "dir:";
+        String remainder = documentId.substring(prefix.length());
+        int separator = remainder.indexOf(':');
+        return separator < 0 ? remainder : remainder.substring(separator + 1);
     }
 
     private static String paddingId(String mode, int index) {
@@ -395,8 +587,16 @@ public final class SampleBankTestProvider extends DocumentsProvider {
         return documentId != null && documentId.startsWith(MANIFEST + ":");
     }
 
+    private static boolean isNoticeId(String documentId) {
+        return documentId != null && documentId.startsWith(NOTICE + ":");
+    }
+
     private static boolean isSampleId(String documentId) {
         return documentId != null && documentId.startsWith(SAMPLE + ":");
+    }
+
+    private static boolean isDirectoryId(String documentId) {
+        return documentId != null && documentId.startsWith("dir:");
     }
 
     private static boolean isPaddingId(String documentId) {

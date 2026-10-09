@@ -2440,6 +2440,8 @@ void check_sample_asset_loader(const std::string& bundle, const std::string& ass
     const std::string generic_map_url = "https://cdn.example.invalid/kit/strudel.json";
     const std::string generic_map_github =
         "github:sample-owner/kit/0123456789abcdef/strudel.json";
+    const std::string generic_map_github_raw =
+        "https://raw.githubusercontent.com/sample-owner/kit/0123456789abcdef/strudel.json";
     const std::string shorthand_map_original = "github:tidalcycles/dirt-samples";
     const std::string shorthand_map_lookup =
         "github:tidalcycles/dirt-samples/0123456789abcdef/strudel.json";
@@ -2648,6 +2650,32 @@ void check_sample_asset_loader(const std::string& bundle, const std::string& ass
               "await aliasBank('" + generic_alias_github + "'); "
               "soundAlias('retro_bd', 'github_kick'); s('github_kick')")
         : std::string{};
+    std::string generic_raw_github_engine_error;
+    std::unique_ptr<skotel::NativeEngine> generic_raw_github_engine = skotel::NativeEngine::create(
+        bundle,
+        skotel::make_directory_sample_asset_source(
+            generic_catalog_directory.path().string(), generic_manifest_path),
+        generic_raw_github_engine_error);
+    const std::string generic_raw_github_update = generic_raw_github_engine != nullptr
+        ? generic_raw_github_engine->update(
+              "await samples('" + generic_map_github_raw + "'); "
+              "await aliasBank('" + generic_alias_github + "'); "
+              "soundAlias('retro_bd', 'github_kick'); s('github_kick')")
+        : std::string{};
+    const bool generic_raw_github_update_ok = generic_raw_github_engine != nullptr &&
+        has_json_bool(generic_raw_github_update, "ok", true);
+    const std::string generic_raw_github_play = generic_raw_github_update_ok
+        ? generic_raw_github_engine->play()
+        : std::string("raw GitHub map Update was rejected");
+    std::vector<float> generic_raw_github_audio;
+    if (generic_raw_github_update_ok && generic_raw_github_play.empty()) {
+        generic_raw_github_engine->render_host(512U, generic_raw_github_audio);
+    }
+    if (!generic_raw_github_update_ok || !generic_raw_github_play.empty()) {
+        std::cerr << "Raw GitHub map diagnostics: create=" << generic_raw_github_engine_error
+                  << "; update=" << generic_raw_github_update
+                  << "; play=" << generic_raw_github_play << '\n';
+    }
     const std::string generic_unknown_update = generic_catalog_engine != nullptr
         ? generic_catalog_engine->update(
               "samples('https://unknown.example.invalid/missing.json'); s('bd')")
@@ -2656,6 +2684,8 @@ void check_sample_asset_loader(const std::string& bundle, const std::string& ass
           generic_catalog_initialized && generic_url_update_ok && generic_url_play.empty() &&
               nonzero_finite(generic_url_audio) &&
               has_json_bool(generic_github_update, "ok", true) &&
+              generic_raw_github_update_ok && generic_raw_github_play.empty() &&
+              nonzero_finite(generic_raw_github_audio) &&
               has_json_bool(generic_unknown_update, "ok", false) &&
               json_error_contains(generic_unknown_update, "local catalog"));
 

@@ -18,7 +18,9 @@ import org.json.JSONObject;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileInputStream;
+import java.io.IOException;
 import java.io.InputStream;
+import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.util.HashSet;
 import java.util.Set;
@@ -35,6 +37,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class SampleBankImportInstrumentation extends Instrumentation {
     private static final long TIMEOUT_SECONDS = 20;
     private static final long PICKER_TIMEOUT_SECONDS = 60;
+    private static final long PICKER_CALLBACK_GRACE_MILLIS = 2000L;
     private static final String STATE_PREFERENCES = "sample-bank-import-instrumentation";
     private static final String OBSOLETE_VERSIONS_KEY = "obsolete-version-directories";
     private final Set<String> obsoleteVersionDirectories = new HashSet<>();
@@ -55,7 +58,9 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
             Context target = getTargetContext();
             grantNotificationPermission(target);
             String phase = requestedPhase;
-            require("import".equals(phase) || "restart".equals(phase), "unknown instrumentation phase: " + phase);
+            require("import".equals(phase) || "restart".equals(phase) || "source-reference".equals(phase)
+                            || "upstream-missing".equals(phase) || "retained-cap".equals(phase),
+                    "unknown instrumentation phase: " + phase);
             Activity activity = launchActivity(target);
             require(activity != null, "MainActivity did not launch");
             BoundService bound = bind(target);
@@ -63,6 +68,12 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
                 if ("restart".equals(phase)) {
                     obsoleteVersionDirectories.addAll(readObsoleteVersionDirectories());
                     runRestartProof(activity, bound.service);
+                } else if ("source-reference".equals(phase)) {
+                    runSourceReferenceProof(activity, bound.service);
+                } else if ("upstream-missing".equals(phase)) {
+                    runUpstreamMissingProof(activity, bound.service);
+                } else if ("retained-cap".equals(phase)) {
+                    runRetainedCatalogCapProof(activity, bound.service);
                 } else {
                     runImportProof(activity, bound.service);
                     writeObsoleteVersionDirectories();
@@ -93,7 +104,40 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
         require(importedUpdate.optBoolean("ok", false),
                 "original source identity did not resolve after import: " + importedUpdate);
 
+        String upstreamReference =
+                "https://raw.githubusercontent.com/mot4i/garden/main/strudel.json";
+        JSONObject upstreamImport = importUpstreamWithReference(
+                activity, service, "upstream", upstreamReference);
+        require(upstreamImport.optBoolean("ok", false),
+                "upstream strudel.json sample bank import failed: " + upstreamImport.optString("error"));
+        JSONObject upstreamUpdate = new JSONObject(service.update(
+                "await samples('" + upstreamReference + "'); s('garden_bd')"));
+        require(upstreamUpdate.optBoolean("ok", false),
+                "original upstream URL source did not resolve after import: " + upstreamUpdate);
+        JSONObject upstreamPitchUpdate = new JSONObject(service.update(
+                "await samples('" + upstreamReference + "'); note('c3').s('garden_sd')"));
+        require(upstreamPitchUpdate.optBoolean("ok", false),
+                "upstream pitch-keyed map did not resolve after import: " + upstreamPitchUpdate);
+        JSONObject upstreamVariantUpdate = new JSONObject(service.update(
+                "await samples('" + upstreamReference + "'); n(1).s('garden_bd')"));
+        require(upstreamVariantUpdate.optBoolean("ok", false),
+                "upstream array variants did not resolve through unchanged source code: "
+                        + upstreamVariantUpdate);
+
         JSONObject catalogAfterPicker = readCurrentPointer(activity);
+        String upstreamCatalog = readCurrentManifest(activity, catalogAfterPicker);
+        require(upstreamCatalog.contains("Garden sample pack by Mot4i.")
+                        && upstreamCatalog.contains("e1e1ad2bdb2b09106d3bdd8e076f862c39e9ef13")
+                        && upstreamCatalog.contains("no redistribution rights inferred"),
+                "upstream notice/provenance was not retained in the aggregate catalog");
+        String firstGardenVariant = "entry\tgarden_bd\tgarden_bd\tgarden_bd\t0\t"
+                + "garden_bd/kick01.wav";
+        String secondGardenVariant = "entry\tgarden_bd\tgarden_bd\tgarden_bd\t1\t"
+                + "garden_bd/kick02.wav";
+        int firstGardenVariantIndex = upstreamCatalog.indexOf(firstGardenVariant);
+        int secondGardenVariantIndex = upstreamCatalog.indexOf(secondGardenVariant);
+        require(firstGardenVariantIndex >= 0 && secondGardenVariantIndex > firstGardenVariantIndex,
+                "upstream array variant order was not preserved in the translated catalog");
         String aggregateAfterPicker = catalogAfterPicker.getString("versionDirectory");
         String firstBankVersion = sourceVersion(catalogAfterPicker, "fixture-bank");
 
@@ -209,7 +253,8 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
                 "cancelled import changed the persisted sample catalog pointer");
 
         JSONObject storage = chooseSampleBankWithSystemPicker(activity, service, "storage", true, false);
-        require(!storage.optBoolean("ok", false), "storage failure fixture was accepted");
+        require(!storage.optBoolean("ok", false) && !storage.optString("error").isEmpty(),
+                "storage failure fixture did not report a read error: " + storage);
         JSONObject finalState = new JSONObject(service.loadState());
         require(healthy.equals(finalState.optString("active"))
                         && healthy.equals(finalState.optString("draft"))
@@ -227,6 +272,194 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
         require(restoredAfterMapping.optBoolean("ok", false),
                 "healthy program could not be restored after mapping check: " + restoredAfterMapping);
         service.pausePlayback();
+    }
+
+    private void runSourceReferenceProof(Activity activity, MediaPlaybackService service) throws Exception {
+        String originalReference = "github:mot4i/garden";
+        JSONObject initial = chooseSampleBankWithSystemPicker(
+                activity, service, "upstream-audio-base", true, false);
+        require(!initial.optBoolean("ok", false),
+                "upstream map with a distinct audio _base unexpectedly imported before reference entry: " + initial);
+        require(initial.optBoolean("needsSourceReference", false),
+                "upstream map did not request its original source reference: " + initial);
+        completeSourceReferenceDialog(activity, originalReference);
+        JSONObject completed = awaitSuccessfulImport(service);
+        require(completed.optBoolean("ok", false),
+                "upstream import with explicit source reference failed: " + completed);
+        JSONObject resolved = new JSONObject(service.update(
+                "await samples('" + originalReference + "'); s('garden_bd')"));
+        require(resolved.optBoolean("ok", false),
+                "unchanged source reference did not resolve after explicit association: " + resolved);
+        String stored = readCurrentManifest(activity, readCurrentPointer(activity));
+        require(stored.contains("\t" + originalReference + "\t"),
+                "stored upstream identity was not the exact user reference: " + originalReference);
+
+        // Use distinct fixture map names for this second source. Native catalogs
+        // reject two different source identities that expose the same alias and
+        // pitch group; the branch probe is about GitHub identity resolution.
+        String branchReference = "github:mot4i/garden/e1e1ad2bdb2b09106d3bdd8e076f862c39e9ef13";
+        JSONObject branchInitial = chooseSampleBankWithSystemPicker(
+                activity, service, "upstream-audio-base-branch", true, false);
+        require(!branchInitial.optBoolean("ok", false)
+                        && branchInitial.optBoolean("needsSourceReference", false),
+                "branch-qualified upstream map did not request its original source reference: "
+                        + branchInitial);
+        completeSourceReferenceDialog(activity, branchReference);
+        JSONObject branchCompleted = awaitSuccessfulImport(service);
+        require(branchCompleted.optBoolean("ok", false),
+                "branch-qualified upstream import failed: " + branchCompleted);
+        JSONObject branchResolved = new JSONObject(service.update(
+                "await samples('" + branchReference + "'); s('garden_branch_bd')"));
+        require(branchResolved.optBoolean("ok", false),
+                "branch-qualified github source did not resolve: " + branchResolved);
+        String branchRawReference =
+                "https://raw.githubusercontent.com/mot4i/garden/e1e1ad2bdb2b09106d3bdd8e076f862c39e9ef13/strudel.json";
+        JSONObject branchRawResolved = new JSONObject(service.update(
+                "await samples('" + branchRawReference + "'); s('garden_branch_bd')"));
+        require(branchRawResolved.optBoolean("ok", false),
+                "branch-qualified github raw map did not resolve: " + branchRawResolved);
+        String branchStored = readCurrentManifest(activity, readCurrentPointer(activity));
+        require(branchStored.contains("\t" + branchReference + "\t"),
+                "branch-qualified upstream identity was not retained exactly: " + branchReference);
+    }
+
+    private void runUpstreamMissingProof(Activity activity, MediaPlaybackService service) throws Exception {
+        String healthy = "await samples('https://bank.example.invalid/kit.json'); s('bd')";
+        JSONObject imported = chooseSampleBankWithSystemPicker(activity, service, "valid", true, false);
+        require(imported.optBoolean("ok", false),
+                "healthy predecessor import failed: " + imported);
+        JSONObject updated = new JSONObject(service.update(healthy));
+        require(updated.optBoolean("ok", false),
+                "healthy predecessor update failed: " + updated);
+        JSONObject playing = new JSONObject(service.play(healthy));
+        require(playing.optBoolean("ok", false) && playing.optBoolean("playing", false),
+                "healthy predecessor did not start before incomplete JSON import: " + playing);
+
+        JSONObject pointerBefore = readCurrentPointer(activity);
+        String pointerBeforeText = pointerBefore.toString();
+        JSONObject stateBefore = new JSONObject(service.loadState());
+        require(healthy.equals(stateBefore.optString("active"))
+                        && healthy.equals(stateBefore.optString("draft"))
+                        && stateBefore.optBoolean("playing", false),
+                "healthy predecessor state was not captured before incomplete JSON import: " + stateBefore);
+
+        JSONObject initial = chooseSampleBankWithSystemPicker(
+                activity, service, "upstream-missing", true, false);
+        require(!initial.optBoolean("ok", false)
+                        && initial.optBoolean("needsSourceReference", false),
+                "incomplete upstream JSON did not request its original source reference: " + initial);
+        completeSourceReferenceDialog(
+                activity, "https://raw.githubusercontent.com/mot4i/garden/main/strudel.json");
+        JSONObject rejected = awaitFinishedImport(service);
+        require(!rejected.optBoolean("ok", false)
+                        && !rejected.optBoolean("cancelled", false)
+                        && !rejected.optBoolean("conflict", false)
+                        && rejected.optString("error").contains("missing payload"),
+                "incomplete upstream JSON was not rejected as a missing payload: " + rejected);
+
+        JSONObject resolved = new JSONObject(service.update(healthy));
+        require(resolved.optBoolean("ok", false),
+                "existing TSV source did not resolve after incomplete JSON rejection: " + resolved);
+        JSONObject stateAfter = new JSONObject(service.loadState());
+        require(healthy.equals(stateAfter.optString("active"))
+                        && healthy.equals(stateAfter.optString("draft"))
+                        && stateAfter.optBoolean("playing", false),
+                "incomplete JSON rejection changed draft/active/playback: " + stateAfter);
+        require(pointerBeforeText.equals(readCurrentPointer(activity).toString()),
+                "incomplete JSON rejection changed the current catalog pointer");
+    }
+
+    private void runRetainedCatalogCapProof(Activity activity, MediaPlaybackService service) throws Exception {
+        String healthy = "// retained catalog predecessor\nnote(\"c4\").s(\"sine\").gain(.1)";
+        JSONObject healthyUpdate = new JSONObject(service.update(healthy));
+        require(healthyUpdate.optBoolean("ok", false),
+                "healthy retained-cap predecessor update failed: " + healthyUpdate);
+        JSONObject imported = chooseSampleBankWithSystemPicker(activity, service, "valid", true, false);
+        require(imported.optBoolean("ok", false),
+                "healthy retained-cap predecessor import failed: " + imported);
+        JSONObject mapped = new JSONObject(service.update(
+                "await samples('https://bank.example.invalid/kit.json'); s('bd')"));
+        require(mapped.optBoolean("ok", false),
+                "healthy retained-cap source mapping failed: " + mapped);
+        JSONObject restored = new JSONObject(service.update(healthy));
+        require(restored.optBoolean("ok", false),
+                "healthy retained-cap program could not be restored: " + restored);
+        JSONObject playing = new JSONObject(service.play(healthy));
+        require(playing.optBoolean("ok", false) && playing.optBoolean("playing", false),
+                "healthy retained-cap predecessor did not start: " + playing);
+
+        JSONObject pointerBefore = readCurrentPointer(activity);
+        String pointerBeforeText = pointerBefore.toString();
+        JSONObject stateBefore = new JSONObject(service.loadState());
+        require(healthy.equals(stateBefore.optString("active"))
+                        && healthy.equals(stateBefore.optString("draft"))
+                        && stateBefore.optBoolean("playing", false),
+                "healthy retained-cap state was not captured before the near-cap import: " + stateBefore);
+
+        File versionsRoot = new File(new File(activity.getFilesDir(), "sample-banks"), "versions");
+        require(versionsRoot.isDirectory(), "sample-bank versions root is missing before retained-cap setup");
+        long existingBytes = directoryBytesForTest(versionsRoot);
+        long payloadBytes = gardenPayloadBytes(activity);
+        long fillerBytes = SampleBankImporter.MAX_TOTAL_BYTES - existingBytes - payloadBytes - 1L;
+        require(fillerBytes > 0L,
+                "retained-cap fixture requires a disposable catalog with enough free space: existing="
+                        + existingBytes + " payload=" + payloadBytes);
+        File filler = new File(versionsRoot, "m2-retained-cap-filler.bin");
+        try {
+            try (RandomAccessFile output = new RandomAccessFile(filler, "rw")) {
+                // A sparse file makes directoryBytes observe the retained-size
+                // boundary without allocating hundreds of MiB of blocks.
+                output.setLength(fillerBytes);
+            }
+
+            String upstreamReference =
+                    "https://raw.githubusercontent.com/mot4i/garden/main/strudel.json";
+            JSONObject initial = chooseSampleBankWithSystemPicker(
+                    activity, service, "upstream-retained-cap", true, false);
+            require(!initial.optBoolean("ok", false)
+                            && initial.optBoolean("needsSourceReference", false),
+                    "near-cap upstream map did not request its source reference: " + initial);
+            completeSourceReferenceDialog(activity, upstreamReference);
+            JSONObject rejected = awaitFinishedImport(service);
+            require(!rejected.optBoolean("ok", false)
+                            && !rejected.optBoolean("cancelled", false)
+                            && !rejected.optBoolean("conflict", false)
+                            && !rejected.optBoolean("needsSourceReference", false)
+                            && rejected.optString("error").contains("256 MiB"),
+                    "near-cap upstream map was not rejected by retained-size accounting: " + rejected);
+
+            JSONObject stateAfter = new JSONObject(service.loadState());
+            require(healthy.equals(stateAfter.optString("active"))
+                            && healthy.equals(stateAfter.optString("draft"))
+                            && stateAfter.optBoolean("playing", false),
+                    "near-cap upstream rejection changed draft/active/playback: " + stateAfter);
+            require(pointerBeforeText.equals(readCurrentPointer(activity).toString()),
+                    "near-cap upstream rejection changed the current catalog pointer");
+            JSONObject retainedMapping = new JSONObject(service.update(
+                    "await samples('https://bank.example.invalid/kit.json'); s('bd')"));
+            require(retainedMapping.optBoolean("ok", false),
+                    "healthy source mapping was lost after near-cap upstream rejection: " + retainedMapping);
+            JSONObject restoredAfter = new JSONObject(service.update(healthy));
+            require(restoredAfter.optBoolean("ok", false),
+                    "healthy program could not be restored after near-cap rejection: " + restoredAfter);
+        } finally {
+            if (filler.exists() && !filler.delete()) {
+                throw new AssertionError("retained-cap sparse filler could not be removed");
+            }
+        }
+        service.pausePlayback();
+    }
+
+    private JSONObject importUpstreamWithReference(
+            Activity activity, MediaPlaybackService service, String mode, String reference) throws Exception {
+        JSONObject initial = chooseSampleBankWithSystemPicker(activity, service, mode, true, false);
+        require(!initial.optBoolean("ok", false) && initial.optBoolean("needsSourceReference", false),
+                "upstream import did not request its original source reference: " + initial);
+        completeSourceReferenceDialog(activity, reference);
+        JSONObject completed = awaitSuccessfulImport(service);
+        require(completed.optBoolean("ok", false),
+                "upstream import with explicit source reference failed: " + completed);
+        return completed;
     }
 
     private void writeObsoleteVersionDirectories() {
@@ -259,6 +492,150 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
         }
     }
 
+    private static String readCurrentManifest(Context target, JSONObject pointer) throws Exception {
+        File versions = new File(new File(target.getFilesDir(), "sample-banks"), "versions");
+        File version = new File(versions, pointer.getString("versionDirectory"));
+        File manifest = new File(version, pointer.getString("manifestPath"));
+        try (InputStream input = new FileInputStream(manifest);
+             ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+            byte[] buffer = new byte[4096];
+            int read;
+            while ((read = input.read(buffer)) != -1) {
+                output.write(buffer, 0, read);
+            }
+            return new String(output.toByteArray(), StandardCharsets.UTF_8);
+        }
+    }
+
+    private void completeSourceReferenceDialog(Activity activity, String reference) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        while (System.nanoTime() < deadline) {
+            AccessibilityNodeInfo root = getUiAutomation().getRootInActiveWindow();
+            if (root != null) {
+                try {
+                    if (hasText(root, "Original source reference")) {
+                        require(setEditableText(root, reference),
+                                "source reference dialog did not accept text input");
+                        require(clickText(root, "Import"),
+                                "source reference dialog did not expose an Import action");
+                        return;
+                    }
+                } finally {
+                    root.recycle();
+                }
+            }
+            Thread.sleep(200L);
+        }
+        throw new AssertionError("source reference field did not appear after selecting strudel.json");
+    }
+
+    private static JSONObject awaitSuccessfulImport(MediaPlaybackService service) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        while (System.nanoTime() < deadline) {
+            JSONObject status = new JSONObject(service.sampleBankStatus());
+            if (!status.optBoolean("importing", false) && status.optBoolean("ok", false)) {
+                return status;
+            }
+            Thread.sleep(200L);
+        }
+        throw new AssertionError("explicit source-reference import did not complete successfully: "
+                + service.sampleBankStatus());
+    }
+
+    private static JSONObject awaitFinishedImport(MediaPlaybackService service) throws Exception {
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(TIMEOUT_SECONDS);
+        while (System.nanoTime() < deadline) {
+            JSONObject status = new JSONObject(service.sampleBankStatus());
+            if (!status.optBoolean("importing", false)) {
+                return status;
+            }
+            Thread.sleep(200L);
+        }
+        throw new AssertionError("sample-bank import did not finish: " + service.sampleBankStatus());
+    }
+
+    private static boolean hasText(AccessibilityNodeInfo node, String expected) {
+        if (expected.equalsIgnoreCase(String.valueOf(node.getText()).trim())
+                || expected.equalsIgnoreCase(String.valueOf(node.getContentDescription()).trim())
+                || expected.equalsIgnoreCase(String.valueOf(node.getHintText()).trim())) {
+            return true;
+        }
+        for (int index = 0; index < node.getChildCount(); index++) {
+            AccessibilityNodeInfo child = node.getChild(index);
+            if (child == null) {
+                continue;
+            }
+            try {
+                if (hasText(child, expected)) {
+                    return true;
+                }
+            } finally {
+                child.recycle();
+            }
+        }
+        return false;
+    }
+
+    private static boolean setEditableText(AccessibilityNodeInfo node, String value) {
+        if (node.isEditable()) {
+            Bundle arguments = new Bundle();
+            arguments.putCharSequence(
+                    AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value);
+            return node.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, arguments);
+        }
+        for (int index = 0; index < node.getChildCount(); index++) {
+            AccessibilityNodeInfo child = node.getChild(index);
+            if (child == null) {
+                continue;
+            }
+            try {
+                if (setEditableText(child, value)) {
+                    return true;
+                }
+            } finally {
+                child.recycle();
+            }
+        }
+        return false;
+    }
+
+    private static long gardenPayloadBytes(Context target) throws Exception {
+        String[] paths = {
+                "samples/garden/garden_bd/kick01.wav",
+                "samples/garden/garden_bd/kick02.wav",
+                "samples/garden/garden_sd/snare01.wav",
+                "samples/garden/garden_hh/hihat01.wav",
+        };
+        long total = 0L;
+        for (String path : paths) {
+            try (InputStream input = target.getAssets().open(path)) {
+                byte[] buffer = new byte[8192];
+                int read;
+                while ((read = input.read(buffer)) != -1) {
+                    total += read;
+                }
+            }
+        }
+        return total;
+    }
+
+    private static long directoryBytesForTest(File directory) throws Exception {
+        if (!directory.isDirectory()) {
+            return 0L;
+        }
+        File[] children = directory.listFiles();
+        require(children != null, "retained-cap fixture could not list the versions root");
+        long total = 0L;
+        for (File child : children) {
+            long size = child.isDirectory() ? directoryBytesForTest(child) : child.length();
+            if (size > Long.MAX_VALUE - total) {
+                throw new IOException("retained-cap fixture byte count overflowed");
+            }
+            total += size;
+        }
+        return total;
+    }
+
     private static String sourceVersion(JSONObject pointer, String sourceId) throws Exception {
         org.json.JSONArray sources = pointer.optJSONArray("sources");
         require(sources != null, "current catalog pointer has no source list");
@@ -280,6 +657,11 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
     }
 
     private void runRestartProof(Activity activity, MediaPlaybackService service) throws Exception {
+        JSONObject startupStatus = new JSONObject(service.sampleBankStatus());
+        require(!startupStatus.optBoolean("playing", false),
+                "fresh process restart autostarted persisted playback: " + startupStatus);
+        require(!startupStatus.optBoolean("importing", false),
+                "fresh process restart unexpectedly started an import: " + startupStatus);
         for (String directory : obsoleteVersionDirectories) {
             require(!versionDirectoryExists(activity, directory),
                     "startup cleanup retained obsolete sample version: " + directory);
@@ -302,6 +684,12 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
         require(secondGithubResolved.optBoolean("ok", false),
                 "second original github source did not resolve after fresh process restart: "
                         + secondGithubResolved);
+        String upstreamUrlSource =
+                "await samples('https://raw.githubusercontent.com/mot4i/garden/main/strudel.json'); s('garden_bd')";
+        JSONObject upstreamUrlResolved = new JSONObject(service.update(upstreamUrlSource));
+        require(upstreamUrlResolved.optBoolean("ok", false),
+                "upstream original URL source did not resolve after fresh process restart: "
+                        + upstreamUrlResolved);
     }
 
     private JSONObject chooseSampleBankWithSystemPicker(
@@ -322,6 +710,7 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(PICKER_TIMEOUT_SECONDS);
         boolean folderConfirmationClicked = false;
         boolean pickerReturnedToTarget = false;
+        long pickerReturnedAtNanos = 0L;
         boolean importStarted = false;
         boolean replacementChosen = false;
         boolean cancellationRequested = false;
@@ -332,7 +721,11 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
             if (root != null) {
                 try {
                     String activePackage = String.valueOf(root.getPackageName());
-                    pickerReturnedToTarget = activity.getPackageName().equals(activePackage);
+                    boolean activeTarget = activity.getPackageName().equals(activePackage);
+                    if (activeTarget && !pickerReturnedToTarget) {
+                        pickerReturnedAtNanos = System.nanoTime();
+                    }
+                    pickerReturnedToTarget = activeTarget;
                     if (!activity.getPackageName().equals(activePackage)
                             && (clickText(root, "Use this folder") || clickText(root, "Allow"))) {
                         folderConfirmationClicked = true;
@@ -342,7 +735,10 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
                     lastStatus = status.toString();
                     if (status.optBoolean("importing", false)) {
                         importStarted = true;
-                        if (cancelOnImport && !cancellationRequested) {
+                        if (cancelOnImport) {
+                            // Retry while the worker is visibly importing so a
+                            // picker return/import-start race cannot lose the
+                            // cancellation request.
                             service.cancelSampleBankImport();
                             cancellationRequested = true;
                         }
@@ -359,8 +755,19 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
                             replacementChosen = true;
                         }
                     } else if ((importStarted && !status.optBoolean("importing", false))
+                            || (folderConfirmationClicked && !status.toString().equals(previousStatus)
+                                    && !status.optBoolean("importing", false)
+                                    && (!cancelOnImport || importStarted))
+                            || (replacementChosen && folderConfirmationClicked && pickerReturnedToTarget
+                                    && !status.optBoolean("conflict", false))
                             || (folderConfirmationClicked && pickerReturnedToTarget
-                                    && !status.toString().equals(previousStatus))) {
+                                    && !status.toString().equals(previousStatus))
+                            || (folderConfirmationClicked && pickerReturnedToTarget
+                                    && pickerReturnedAtNanos != 0L
+                                    && TimeUnit.NANOSECONDS.toMillis(System.nanoTime() - pickerReturnedAtNanos)
+                                            >= PICKER_CALLBACK_GRACE_MILLIS
+                                    && !cancelOnImport
+                                    && !status.optBoolean("conflict", false))) {
                         return status;
                     }
                 } finally {
@@ -435,7 +842,8 @@ public final class SampleBankImportInstrumentation extends Instrumentation {
                 MainActivity.class.getName(), null, false);
         addMonitor(monitor);
         try {
-            target.startActivity(new Intent(target, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            target.startActivity(new Intent(target, MainActivity.class).addFlags(
+                    Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
             return monitor.waitForActivityWithTimeout(TimeUnit.SECONDS.toMillis(TIMEOUT_SECONDS));
         } finally {
             removeMonitor(monitor);

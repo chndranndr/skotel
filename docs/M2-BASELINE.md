@@ -1,10 +1,15 @@
 # M2 baseline
 
-Updated: 8 October 2026  
-Status: M2 complete on 8 October 2026 under the user-approved default-package
-scope. The default app bundles only the validated Garden fixture; incomplete
-or unclear-rights profile families are optional and are not presented as
-playable. All eight M2 acceptance gates pass for this scope. The SM-X700
+Updated: 9 October 2026
+
+Status: M2 complete on 9 October 2026 under the user-approved default-package
+scope. T07 imports both existing v3 TSV manifests and upstream `strudel.json`
+community banks through Android's system directory picker; unchanged original
+URL/`github:` references resolve after an offline process restart. Invalid and
+incomplete imports preserve the existing catalog and playback. The default app
+bundles only the validated Garden fixture; incomplete or unclear-rights profile
+families are optional and are not presented as playable. All eight M2
+acceptance gates pass for this scope. The SM-X700
 verified Garden playback in Airplane mode, direct editor controls and missing
 alias recovery, plus audible Garden continuity while the screen was locked
 beyond the seven-second scheduling runway. This closes M2, not the full MVP;
@@ -28,13 +33,13 @@ in [M2-Implementation-plan.md](M2-Implementation-plan.md), the
 - Native Release host: 248 passed, 0 failed. The focused T06 loader/catalog
   checks passed 40/40. Windows skipped the symlink-escape check because it
   denied symlink creation.
-- Fresh debug APK build: `arm64-v8a` and `x86_64`.
+- Fresh 9 October debug APK build: `arm64-v8a` and `x86_64`.
 - `:app:assembleDebugAndroidTest` passed. On the disposable `sdk_gphone64_x86_64`
-  Android 14/API 34 AVD, the clean-state T07 import and process-restart phases
-  passed, followed by `SmokeInstrumentation` 1/1.
-- App APK SHA-256: `7C83F9271183B52E0F8920EA80BE75FE51EA240C51E0B551F6099C9E0A958A1E`;
-  latest Android test APK SHA-256:
-  `4E80C6A9D99DAC3F87D632A1CDB7A20AD154801E3F17F7BC6C61B24F43E5C2D7`.
+  Android 14/API 34 AVD, the final T07 source-reference, incomplete-map,
+  retained-size-cap, full-import, and airplane-mode process-restart phases passed.
+- App APK SHA-256: `170D39ED89686E694AC63118B81E1A7EF669DFA3F20863A5643FF6646B7C6833`;
+  Android test APK SHA-256:
+  `625FA72917CAA86469B061D9FA8A0F164AE5C509F01FCF67E9F2F0DB2CC24BEA`.
 - The matrix has 1,353 rows; the width regression and full matrix checks pass.
 
 ## Verified implementation
@@ -52,8 +57,15 @@ prepares assets discovered in later query windows with bounded work and
 recovery. The fresh web, focused loader/catalog, and Release host checks cover
 these behaviors. The APK still bundles only the Garden fixture.
 
-T07 accepts v3 TSV bank manifests through the Android system directory picker.
-Supported input audio is WAV and MP3. Current limits are 8 MiB per asset,
+T07 accepts the existing v3 TSV format and upstream Strudel `strudel.json`
+maps through the Android system directory picker. Upstream array/string variants,
+pitch-keyed maps, variant order, root/nested `_base`, and map identities are
+translated internally to the validated catalog; users do not prepare a TSV
+manifest or edit their `samples("<original-source>")` code. The user enters
+the exact original URL or `github:` reference once when importing a map. Tests
+cover local Mot4i Garden WAV payloads and NOTICE, short/branch GitHub references,
+the pinned raw-map URL, and a distinct CDN `_base`. Supported audio remains WAV
+and MP3. Current limits are 8 MiB per asset,
 8 MiB per manifest, 256 MiB of retained private catalog data, at most 64 bank
 sources, and 8,192 entries/files/directories. It validates and copies files to
 app-private storage before publishing a combined local catalog pointer. The
@@ -93,12 +105,23 @@ maintainer was contacted.
 | AC-02 native playback | Pass | Garden is the only sample presented by the default app. REF-08–20 and host/browser PCM comparisons verify the assigned Garden slice; physical Update/Play succeeded in Airplane mode and the user confirmed speaker output. |
 | AC-03 sampler behavior | Pass | Fresh web checks cover 14 baseline reference cases plus 10 T05 event cases; Release host PCM checks cover selection, pitch/rate/reverse, regions, loops/slices, cut, duration, and envelopes for Garden. The full website profile is optional. |
 | AC-04 preparation/recovery | Pass | Host/AVD checks cover missing/corrupt/later assets, bounded loading, and failed import preservation. On SM-X700, a missing-alias Update displayed an error while Garden source, generation, and playback remained intact. |
-| AC-05 offline banks/imports | Pass | T07 WAV/MP3 import, multi-source persistence, rejection preservation, process restart, and airplane-mode resolution pass on the disposable AVD. The installed Garden package also passed SM-X700 playback in Airplane mode. |
+| AC-05 offline banks/imports | Pass | T07 TSV and upstream `strudel.json` picker import, unchanged exact source-reference resolution, multi-source/replacement behavior, incomplete/missing-payload and retained-size rejection, cancellation/storage failure preservation, and airplane-mode process restart pass on the disposable AVD. The installed Garden package also passed SM-X700 playback in Airplane mode. |
 | AC-06 real-time/resource safety | Pass | Release host and AVD resource/lifetime checks pass. On SM-X700 the Garden service remained active after Activity destruction; its cycle advanced and the user heard it continue during a locked run beyond the seven-second scheduling runway. |
 | AC-07 tablet workflow | Pass | On SM-X700, Garden Update/Play/Pause passed; the user confirmed audio, Pause held the displayed cycle, and missing-alias Update showed an error while Garden stayed active. Activity destruction and audible locked playback beyond lookahead passed. See the [8 October device smoke](../build/m2/execution/device-smoke-2026-10-08.md). |
 | AC-08 reproduction/handoff | Pass | Fresh web/host checks, both APK ABIs, AVD import scenarios, physical online/locked/Airplane-mode workflows, matrix validation, and local documentation links pass. |
 
 ## Android evidence and boundary
+
+On 9 October, the disposable Android 14 x86_64 AVD passed five final T07
+instrumentation phases: upstream URL/`github:` source mapping with
+array/string/pitch forms and `_base`; incomplete-payload rollback; rejection at
+the retained-size boundary while preserving healthy playback; the complete
+TSV/WAV/MP3/replacement, multi-source, and invalid-import suite; and
+force-stop/offline restart without autoplay. The source-reference phase also
+checked branch-qualified GitHub and the corresponding raw `strudel.json` URL.
+The fixture used a reduced local Mot4i Garden sample set and NOTICE already
+present in the APK; it does not claim full Garden-bank import coverage. See the
+[T07 run record](../build/m2/execution/t07-parent-verification.md).
 
 The 7 October SM-X700 (`Android 16/API 36`) `SmokeInstrumentation` pass verifies
 logical service Update/Play/recovery/lifecycle behavior only. It is not PCM

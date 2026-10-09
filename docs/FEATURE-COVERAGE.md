@@ -116,9 +116,11 @@ The native proof must reject unknown or unsupported audio controls/features,
 including patterned `event.cps`, rather than dropping them. JavaScript prepares
 sample registrations and bounded duration/loading work; native C++ performs
 decoding and playback. The checked-in APK still contains only the isolated
-Garden fixture. The T07 community-bank import path passes Android picker,
-rejection, persistence, and airplane-mode restart checks on a disposable
-Android 14 AVD. The app has no sample picker, and its optional CodeMirror
+Garden fixture. T07 accepts both v3 TSV and upstream `strudel.json` through
+Android's system directory picker. The disposable Android 14 AVD passed array,
+string, pitch-keyed, `_base`, exact source-reference, and offline restart checks,
+plus invalid/missing-payload, generated-manifest retained-size, cancellation,
+storage-failure, and state-preserving rejection scenarios. The app has no sample browser, and its optional CodeMirror
 completion catalog is empty; the native catalog is populated from validated
 packaged/imported manifests. Keep future suggestions limited to that validated
 catalog, and show an actionable error for a missing direct reference. Full

@@ -50,6 +50,7 @@ import java.util.UUID;
  */
 final class SampleBankImporter {
     static final long MAX_MANIFEST_BYTES = 8L * 1024L * 1024L;
+    static final long MAX_NOTICE_BYTES = 16L * 1024L;
     static final long MAX_ASSET_BYTES = 8L * 1024L * 1024L;
     // Supported import class: compact offline banks that fit the tablet's
     // private retained-version budget. This is deliberately below the
@@ -63,6 +64,7 @@ final class SampleBankImporter {
     static final int MAX_TREE_DEPTH = 32;
 
     private static final String MANIFEST_NAME = "manifest.tsv";
+    private static final String UPSTREAM_MANIFEST_NAME = "strudel.json";
     private static final String MANIFEST_PATH = "samples/imported/manifest.tsv";
     private static final String AGGREGATE_MANIFEST_PATH = "manifest.tsv";
     private static final String AGGREGATE_SOURCE_ID = "skotel-imported";
@@ -239,6 +241,11 @@ final class SampleBankImporter {
     }
 
     ImportResult importTree(Uri treeUri, boolean replaceExisting, ImportHandle handle) {
+        return importTree(treeUri, replaceExisting, "", handle);
+    }
+
+    ImportResult importTree(
+            Uri treeUri, boolean replaceExisting, String sourceReferenceOverride, ImportHandle handle) {
         if (treeUri == null) {
             return ImportResult.failure("sample bank picker returned no directory");
         }
@@ -251,8 +258,11 @@ final class SampleBankImporter {
             ensureDirectories();
             CatalogDocuments documents = scanTree(treeUri, handle);
             Uri manifestUri = selectManifest(documents.files);
-            byte[] manifestBytes = readProviderBytes(manifestUri, MAX_MANIFEST_BYTES, handle);
-            ManifestModel model = parseManifest(manifestBytes);
+            byte[] sourceManifestBytes = readProviderBytes(manifestUri, MAX_MANIFEST_BYTES, handle);
+            ManifestModel model = parseManifest(sourceManifestBytes, sourceReferenceOverride);
+            if (model.upstream) {
+                retainUpstreamNotice(model, documents, manifestUri, handle);
+            }
             CatalogPointer previous = loadCurrentPointer();
             List<BankPointer> banks = new ArrayList<>();
             if (previous != null) {
@@ -289,10 +299,22 @@ final class SampleBankImporter {
                 throw new IOException("could not create sample bank staging directory");
             }
             long copiedBytes = copyPayloads(documents, manifestUri, model, staging, handle);
-            if (existingBytes > MAX_TOTAL_BYTES - copiedBytes) {
+            if (model.upstream) {
+                byte[] generatedManifest = renderUpstreamManifest(model);
+                model.rawBytes = generatedManifest;
+            }
+            // The staged source version retains the validated payload files and
+            // exactly one stored manifest. The selected strudel.json is read
+            // from SAF but is never copied, so its input length must not be
+            // subtracted from this total.
+            if (model.rawBytes.length > MAX_TOTAL_BYTES - copiedBytes) {
                 throw new ImportFailure("sample bank exceeds the supported 256 MiB compact-bank limit");
             }
-            writeBytes(new File(staging, MANIFEST_PATH), manifestBytes, handle);
+            long newBankBytes = copiedBytes + model.rawBytes.length;
+            if (existingBytes > MAX_TOTAL_BYTES - newBankBytes) {
+                throw new ImportFailure("sample bank exceeds the supported 256 MiB compact-bank limit");
+            }
+            writeBytes(new File(staging, MANIFEST_PATH), model.rawBytes, handle);
             checkCancelled(handle);
 
             publishedVersion = new File(versionsRoot, versionDirectory);
@@ -311,8 +333,8 @@ final class SampleBankImporter {
             }
             buildAggregateCatalog(banks, aggregateStaging, handle);
             long aggregateBytes = directoryBytes(aggregateStaging);
-            if (aggregateBytes > MAX_TOTAL_BYTES - copiedBytes
-                    || existingBytes > MAX_TOTAL_BYTES - copiedBytes - aggregateBytes) {
+            if (aggregateBytes > MAX_TOTAL_BYTES - newBankBytes
+                    || existingBytes > MAX_TOTAL_BYTES - newBankBytes - aggregateBytes) {
                 throw new ImportFailure("retained sample banks exceed the supported 256 MiB storage limit");
             }
             checkCancelled(handle);
@@ -341,6 +363,8 @@ final class SampleBankImporter {
             return ImportResult.success(previous, pointer);
         } catch (ImportCancelled exception) {
             return ImportResult.cancelled();
+        } catch (MissingSourceReference exception) {
+            return ImportResult.needsSourceReference(exception.getMessage());
         } catch (ImportFailure exception) {
             return ImportResult.failure(exception.getMessage());
         } catch (SecurityException exception) {
@@ -520,9 +544,12 @@ final class SampleBankImporter {
             ManifestModel model,
             File staging,
             ImportHandle handle) throws IOException {
+        // The source manifest is read from SAF but the staged version writes
+        // model.rawBytes separately. Return payload bytes only so callers can
+        // account for the exact manifest representation they retain.
         String manifestPath = documents.pathFor(manifestUri);
         String manifestDirectory = directoryOf(manifestPath);
-        Map<String, File> copied = new HashMap<>();
+        Map<String, ManifestEntry> copied = new HashMap<>();
         long copiedBytes = 0L;
         for (ManifestEntry entry : model.entries) {
             checkCancelled(handle);
@@ -531,8 +558,10 @@ final class SampleBankImporter {
                 throw new ImportFailure("sample bank is missing payload: " + entry.relativePath);
             }
             File target = safeFile(staging, entry.logicalPath);
-            File prior = copied.get(entry.logicalPath);
+            ManifestEntry prior = copied.get(entry.logicalPath);
             if (prior != null) {
+                entry.compressedBytes = prior.compressedBytes;
+                entry.sha256 = prior.sha256;
                 continue;
             }
             if (target.exists()) {
@@ -543,17 +572,13 @@ final class SampleBankImporter {
                 throw new IOException("could not create sample bank payload directory");
             }
             copyAndValidate(source, target, entry, handle);
-            copied.put(entry.logicalPath, target);
+            copied.put(entry.logicalPath, entry);
             copiedBytes += entry.compressedBytes;
             if (copiedBytes > MAX_TOTAL_BYTES) {
                 throw new ImportFailure("sample bank exceeds the supported 256 MiB compact-bank limit");
             }
         }
-        return copiedBytes + manifestBytes(model);
-    }
-
-    private long manifestBytes(ManifestModel model) {
-        return model.rawBytes.length;
+        return copiedBytes;
     }
 
     private void copyAndValidate(
@@ -565,7 +590,8 @@ final class SampleBankImporter {
         if (codec == null) {
             throw new ImportFailure("unsupported sample codec: " + entry.relativePath);
         }
-        if (source.reportedBytes >= 0L && source.reportedBytes != entry.compressedBytes) {
+        boolean inferMetadata = entry.compressedBytes == 0L && entry.sha256.isEmpty();
+        if (!inferMetadata && source.reportedBytes >= 0L && source.reportedBytes != entry.compressedBytes) {
             throw new ImportFailure("sample provider size differs from its manifest: " + entry.relativePath);
         }
         MessageDigest digest = sha256();
@@ -584,7 +610,7 @@ final class SampleBankImporter {
                 while ((read = input.read(buffer)) != -1) {
                     checkCancelled(handle);
                     count += read;
-                    if (count > MAX_ASSET_BYTES || count > entry.compressedBytes) {
+                    if (count > MAX_ASSET_BYTES || (!inferMetadata && count > entry.compressedBytes)) {
                         throw new ImportFailure("sample payload exceeds its declared size: " + entry.relativePath);
                     }
                     digest.update(buffer, 0, read);
@@ -608,13 +634,18 @@ final class SampleBankImporter {
             target.delete();
             throw exception;
         }
-        if (count != entry.compressedBytes) {
+        if (!inferMetadata && count != entry.compressedBytes) {
             target.delete();
             throw new ImportFailure("sample payload size differs from its manifest: " + entry.relativePath);
         }
-        if (!hex(digest.digest()).equalsIgnoreCase(entry.sha256)) {
+        String actualHash = hex(digest.digest());
+        if (!inferMetadata && !actualHash.equalsIgnoreCase(entry.sha256)) {
             target.delete();
             throw new ImportFailure("sample payload SHA-256 differs from its manifest: " + entry.relativePath);
+        }
+        if (inferMetadata) {
+            entry.compressedBytes = count;
+            entry.sha256 = actualHash;
         }
         if (!codecHeaderMatches(codec, header, headerBytes) || !codecFileIsValid(codec, target)) {
             target.delete();
@@ -718,15 +749,16 @@ final class SampleBankImporter {
     private Uri selectManifest(Map<String, DocumentRef> files) throws IOException {
         Uri found = null;
         for (DocumentRef file : files.values()) {
-            if (MANIFEST_NAME.equals(file.path.substring(file.path.lastIndexOf('/') + 1))) {
+            String name = file.path.substring(file.path.lastIndexOf('/') + 1);
+            if (MANIFEST_NAME.equals(name) || UPSTREAM_MANIFEST_NAME.equals(name)) {
                 if (found != null) {
-                    throw new ImportFailure("sample bank contains multiple manifest.tsv files");
+                    throw new ImportFailure("sample bank contains multiple sample-map manifests");
                 }
                 found = file.uri;
             }
         }
         if (found == null) {
-            throw new ImportFailure("sample bank manifest.tsv is missing");
+            throw new ImportFailure("sample bank manifest.tsv or strudel.json is missing");
         }
         return found;
     }
@@ -757,7 +789,14 @@ final class SampleBankImporter {
     }
 
     private ManifestModel parseManifest(byte[] bytes) throws IOException {
+        return parseManifest(bytes, "");
+    }
+
+    private ManifestModel parseManifest(byte[] bytes, String sourceReferenceOverride) throws IOException {
         String text = decodeUtf8(bytes);
+        if (text.trim().startsWith("{")) {
+            return parseUpstreamManifest(text, bytes, sourceReferenceOverride);
+        }
         String[] lines = text.split("\\n", -1);
         if (lines.length > 0 && lines[lines.length - 1].isEmpty()) {
             String[] withoutFinalEmpty = new String[lines.length - 1];
@@ -885,6 +924,408 @@ final class SampleBankImporter {
             throw new ImportFailure("sample bank manifest has no attribution or notice record");
         }
         return model;
+    }
+
+    /**
+     * Translates the upstream Strudel sample-map object into the immutable v3
+     * representation used by the native catalog. The JSON itself is never
+     * handed to native code and no remote URL is opened during this process.
+     */
+    private ManifestModel parseUpstreamManifest(
+            String text, byte[] rawBytes, String sourceReferenceOverride) throws IOException {
+        final JSONObject root;
+        try {
+            root = new JSONObject(text);
+        } catch (Exception exception) {
+            throw new ImportFailure("strudel.json is not valid JSON");
+        }
+        String rootBase = jsonReference(root, "_base", "strudel.json _base");
+        String explicitReference = normalizeSourceReference(sourceReferenceOverride);
+        String explicitBase = explicitReference.isEmpty() ? "" : referenceAudioBase(explicitReference);
+        String currentBase = rootBase;
+        List<UpstreamEntryDraft> drafts = new ArrayList<>();
+        java.util.Iterator<String> keys = root.keys();
+        while (keys.hasNext()) {
+            String mapName = keys.next();
+            if ("_base".equals(mapName) || "_effectiveBase".equals(mapName)) {
+                continue;
+            }
+            if (!safeToken(mapName)) {
+                throw new ImportFailure("strudel.json contains an unsafe map name: " + mapName);
+            }
+            Object value;
+            try {
+                value = root.get(mapName);
+            } catch (Exception exception) {
+                throw new ImportFailure("strudel.json map is unreadable: " + mapName);
+            }
+            String mapBase = currentBase;
+            if (value instanceof JSONObject) {
+                String nestedBase = jsonReference((JSONObject) value, "_base", mapName + " _base");
+                if (!nestedBase.isEmpty()) {
+                    mapBase = nestedBase;
+                    // Pinned Strudel processSampleMap carries a nested _base
+                    // forward to following map keys.
+                    currentBase = nestedBase;
+                }
+            }
+            mapBase = normalizeReferenceBase(mapBase, mapName);
+            if (mapBase.isEmpty() && !explicitBase.isEmpty()) {
+                mapBase = explicitBase;
+            }
+            if (mapBase.isEmpty()) {
+                throw new MissingSourceReference(
+                        "strudel.json has no source reference; enter the URL or github: reference used by compositions");
+            }
+            appendUpstreamValue(drafts, mapName, mapBase, value);
+            if (drafts.size() > MAX_MANIFEST_ENTRIES) {
+                throw new ImportFailure("strudel.json exceeds the entry limit");
+            }
+        }
+        if (drafts.isEmpty()) {
+            throw new ImportFailure("strudel.json contains no sample maps");
+        }
+        if (explicitReference.isEmpty()) {
+            throw new MissingSourceReference(
+                    "strudel.json requires the original source URL or github: reference used by compositions");
+        }
+        UpstreamIdentity identity = upstreamIdentityForReference(explicitReference, rawBytes);
+        ManifestModel model = new ManifestModel(identity.sourceId, identity.sourceVersion, rawBytes);
+        model.upstream = true;
+        model.hasNotice = true;
+        model.originalReference = identity.originalReference;
+        model.references.add(identity.originalReference);
+        model.references.add(identity.lookupReference);
+        for (UpstreamEntryDraft draft : drafts) {
+            String effectiveBase = resolveReferenceBase(draft.base);
+            String logicalPath = "samples/imported/upstream/" + identity.sourceId + "/"
+                    + draft.mapName + "/" + draft.relativePath;
+            if (!safeRelativePath(logicalPath)) {
+                throw new ImportFailure("strudel.json sample path is unsafe: " + draft.relativePath);
+            }
+            model.entries.add(new ManifestEntry(
+                    draft.mapName,
+                    Integer.toString(draft.variant),
+                    draft.relativePath,
+                    logicalPath,
+                    0L,
+                    "",
+                    draft.mapName,
+                    draft.mapName,
+                    identity.originalReference,
+                    identity.lookupReference,
+                    draft.base,
+                    effectiveBase,
+                    draft.pitchKey));
+        }
+        return model;
+    }
+
+    private static void appendUpstreamValue(
+            List<UpstreamEntryDraft> drafts,
+            String mapName,
+            String base,
+            Object value) throws IOException {
+        if (value instanceof String) {
+            drafts.add(new UpstreamEntryDraft(mapName, base, "", 0, (String) value));
+            validateUpstreamPath(drafts.get(drafts.size() - 1));
+            return;
+        }
+        if (value instanceof JSONArray) {
+            appendUpstreamArray(drafts, mapName, base, "", (JSONArray) value);
+            return;
+        }
+        if (!(value instanceof JSONObject)) {
+            throw new ImportFailure("wrong sample map format for " + mapName);
+        }
+        JSONObject pitchMap = (JSONObject) value;
+        java.util.Iterator<String> keys = pitchMap.keys();
+        boolean added = false;
+        while (keys.hasNext()) {
+            String pitchKey = keys.next();
+            if ("_base".equals(pitchKey) || "_effectiveBase".equals(pitchKey)) {
+                continue;
+            }
+            if ("__variants".equals(pitchKey)) {
+                appendUpstreamValueForPitch(drafts, mapName, base, "", jsonValue(pitchMap, pitchKey, mapName));
+            } else {
+                if (!safePitch(pitchKey)) {
+                    throw new ImportFailure("strudel.json contains an unsafe pitch key: " + pitchKey);
+                }
+                appendUpstreamValueForPitch(
+                        drafts, mapName, base, pitchKey, jsonValue(pitchMap, pitchKey, mapName));
+            }
+            added = true;
+        }
+        if (!added) {
+            throw new ImportFailure("strudel.json map has no variants: " + mapName);
+        }
+    }
+
+    private static void appendUpstreamValueForPitch(
+            List<UpstreamEntryDraft> drafts,
+            String mapName,
+            String base,
+            String pitchKey,
+            Object value) throws IOException {
+        if (value instanceof String) {
+            UpstreamEntryDraft draft = new UpstreamEntryDraft(mapName, base, pitchKey, 0, (String) value);
+            validateUpstreamPath(draft);
+            drafts.add(draft);
+            return;
+        }
+        if (value instanceof JSONArray) {
+            appendUpstreamArray(drafts, mapName, base, pitchKey, (JSONArray) value);
+            return;
+        }
+        throw new ImportFailure("wrong sample map format for " + mapName + " at pitch " + pitchKey);
+    }
+
+    private static void appendUpstreamArray(
+            List<UpstreamEntryDraft> drafts,
+            String mapName,
+            String base,
+            String pitchKey,
+            JSONArray values) throws IOException {
+        if (values.length() == 0) {
+            throw new ImportFailure("strudel.json map has an empty variant list: " + mapName);
+        }
+        for (int index = 0; index < values.length(); index++) {
+            Object value;
+            try {
+                value = values.get(index);
+            } catch (Exception exception) {
+                throw new ImportFailure("strudel.json variant is unreadable: " + mapName);
+            }
+            if (!(value instanceof String)) {
+                throw new ImportFailure("strudel.json sample path must be a string: " + mapName);
+            }
+            UpstreamEntryDraft draft = new UpstreamEntryDraft(mapName, base, pitchKey, index, (String) value);
+            validateUpstreamPath(draft);
+            drafts.add(draft);
+        }
+    }
+
+    private static void validateUpstreamPath(UpstreamEntryDraft draft) throws IOException {
+        if (!safeRelativePath(draft.relativePath)) {
+            throw new ImportFailure("strudel.json contains an unsafe sample path: " + draft.relativePath);
+        }
+    }
+
+    private static String jsonReference(JSONObject object, String key, String description) throws IOException {
+        if (!object.has(key) || object.isNull(key)) {
+            return "";
+        }
+        Object value;
+        try {
+            value = object.get(key);
+        } catch (Exception exception) {
+            throw new ImportFailure(description + " is unreadable");
+        }
+        if (!(value instanceof String) || !safeReference((String) value)) {
+            throw new ImportFailure(description + " is invalid");
+        }
+        return (String) value;
+    }
+
+    private static Object jsonValue(JSONObject object, String key, String owner) throws IOException {
+        try {
+            return object.get(key);
+        } catch (Exception exception) {
+            throw new ImportFailure("strudel.json map value is unreadable: " + owner);
+        }
+    }
+
+    private static String normalizeReferenceBase(String value, String owner) throws IOException {
+        if (value == null || value.isEmpty()) {
+            return "";
+        }
+        if (!safeReference(value)) {
+            throw new ImportFailure("strudel.json source base is invalid for " + owner);
+        }
+        return value.endsWith("/") ? value : value + "/";
+    }
+
+    private static String resolveReferenceBase(String base) throws IOException {
+        if (base.startsWith("github:")) {
+            String resolved = githubHttpIdentity(base);
+            if (resolved.isEmpty()) {
+                throw new ImportFailure("strudel.json github source base is invalid");
+            }
+            return resolved.endsWith("/") ? resolved : resolved + "/";
+        }
+        return base;
+    }
+
+    private static UpstreamIdentity upstreamIdentityForReference(String reference, byte[] rawBytes)
+            throws IOException {
+        String normalized = normalizeSourceReference(reference);
+        String canonicalMap = canonicalMapReference(normalized);
+        String lookupReference = canonicalMap;
+        if (!canonicalMap.startsWith("github:")) {
+            String mapBase = referenceAudioBase(normalized);
+            String github = githubReferenceForBase(mapBase);
+            lookupReference = github.isEmpty() ? canonicalMap : github;
+        }
+        String sourceId = "upstream-" + sha256Text(normalized).substring(0, 32);
+        String sourceVersion = "map-" + hex(sha256Bytes(rawBytes)).substring(0, 32);
+        return new UpstreamIdentity(sourceId, sourceVersion, normalized, lookupReference);
+    }
+
+    private static String normalizeSourceReference(String reference) throws IOException {
+        if (reference == null || reference.trim().isEmpty()) {
+            return "";
+        }
+        String normalized = reference.trim();
+        if (!safeReference(normalized)) {
+            throw new ImportFailure("source reference must be an https:// URL or github: reference");
+        }
+        return normalized;
+    }
+
+    private static String canonicalMapReference(String reference) {
+        if (!reference.startsWith("github:")) {
+            return reference;
+        }
+        String normalized = reference.endsWith("/")
+                ? reference.substring(0, reference.length() - 1) : reference;
+        if (normalized.endsWith("/" + UPSTREAM_MANIFEST_NAME)) {
+            return normalized;
+        }
+        String[] parts = normalized.substring("github:".length()).split("/", -1);
+        if (parts.length == 1) {
+            return normalized + "/samples/main/" + UPSTREAM_MANIFEST_NAME;
+        }
+        if (parts.length == 2) {
+            return normalized + "/main/" + UPSTREAM_MANIFEST_NAME;
+        }
+        // Strudel's githubPath treats the third component as the branch and
+        // always appends strudel.json after the optional branch/path.
+        return normalized + "/" + UPSTREAM_MANIFEST_NAME;
+    }
+
+    private static String referenceAudioBase(String reference) throws IOException {
+        String mapReference = canonicalMapReference(reference);
+        String resolved = mapReference.startsWith("github:")
+                ? githubHttpIdentity(mapReference) : mapReference;
+        int slash = resolved.lastIndexOf('/');
+        if (slash < 0) {
+            throw new ImportFailure("source reference has no usable map path");
+        }
+        return resolved.substring(0, slash + 1);
+    }
+
+    private static String githubReferenceForBase(String base) {
+        if (base.startsWith("github:")) {
+            return base + UPSTREAM_MANIFEST_NAME;
+        }
+        String prefix = "https://raw.githubusercontent.com/";
+        if (!base.startsWith(prefix)) {
+            return "";
+        }
+        String[] parts = base.substring(prefix.length()).split("/", -1);
+        if (parts.length < 3 || parts[0].isEmpty() || parts[1].isEmpty() || parts[2].isEmpty()) {
+            return "";
+        }
+        StringBuilder result = new StringBuilder("github:")
+                .append(parts[0]).append('/').append(parts[1]);
+        if (!"main".equals(parts[2])) {
+            result.append('/').append(parts[2]);
+        }
+        for (int index = 3; index < parts.length; index++) {
+            if (!parts[index].isEmpty()) {
+                result.append('/').append(parts[index]);
+            }
+        }
+        return result.append('/').append(UPSTREAM_MANIFEST_NAME).toString();
+    }
+
+    private static byte[] sha256Bytes(byte[] bytes) throws IOException {
+        MessageDigest digest = sha256();
+        return digest.digest(bytes);
+    }
+
+    private static String sha256Text(String value) throws IOException {
+        return hex(sha256Bytes(value.getBytes(StandardCharsets.UTF_8)));
+    }
+
+    private static byte[] renderUpstreamManifest(ManifestModel model) throws IOException {
+        StringBuilder prefix = new StringBuilder()
+                .append("SKOTEL-SAMPLE-MANIFEST\t3\n")
+                .append("source\t").append(model.sourceId).append('\n')
+                .append("version\t").append(model.sourceVersion).append('\n')
+                .append("notice\tupstream-source\t").append(model.upstreamNotice).append('\n');
+        ByteArrayOutputStream output = new ByteArrayOutputStream();
+        byte[] prefixBytes = prefix.toString().getBytes(StandardCharsets.UTF_8);
+        if (prefixBytes.length > MAX_MANIFEST_BYTES) {
+            throw new ImportFailure("generated sample catalog manifest exceeds the size limit");
+        }
+        output.write(prefixBytes);
+        long outputBytes = prefixBytes.length;
+        for (ManifestEntry entry : model.entries) {
+            StringBuilder line = new StringBuilder()
+                    .append("entry\t").append(entry.mapName).append('\t')
+                    .append(entry.upstreamMap).append('\t').append(entry.alias).append('\t')
+                    .append(entry.variant).append('\t').append(entry.relativePath).append('\t')
+                    .append(entry.logicalPath).append('\t').append(entry.compressedBytes).append('\t')
+                    .append(entry.sha256).append('\t')
+                    .append(entry.pitchKey.isEmpty() ? "-" : entry.pitchKey).append('\t')
+                    .append(entry.originalReference).append('\t').append(entry.lookupReference).append('\t')
+                    .append(entry.originalBase).append('\t').append(entry.effectiveBase).append('\n');
+            byte[] lineBytes = line.toString().getBytes(StandardCharsets.UTF_8);
+            if (lineBytes.length > MAX_MANIFEST_BYTES - outputBytes) {
+                throw new ImportFailure("generated sample catalog manifest exceeds the size limit");
+            }
+            output.write(lineBytes);
+            outputBytes += lineBytes.length;
+        }
+        return output.toByteArray();
+    }
+
+    private void retainUpstreamNotice(
+            ManifestModel model,
+            CatalogDocuments documents,
+            Uri manifestUri,
+            ImportHandle handle) throws IOException {
+        StringBuilder notice = new StringBuilder()
+                .append("Local copy of ").append(model.originalReference)
+                .append("; map SHA-256 ").append(model.sourceVersion.substring("map-".length()))
+                .append("; no redistribution rights inferred.");
+        for (DocumentRef document : documents.files.values()) {
+            if (document.uri.equals(manifestUri)) {
+                continue;
+            }
+            String name = document.path.substring(document.path.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+            if (!("notice".equals(name) || "notice.txt".equals(name) || "license".equals(name)
+                    || "license.txt".equals(name) || "readme".equals(name) || "readme.md".equals(name))) {
+                continue;
+            }
+            if (document.reportedBytes > MAX_NOTICE_BYTES) {
+                notice.append(" [").append(document.path).append(" omitted: exceeds ")
+                        .append(MAX_NOTICE_BYTES).append(" bytes]");
+                continue;
+            }
+            try {
+                String text = decodeUtf8(readProviderBytes(document.uri, MAX_NOTICE_BYTES, handle))
+                        .replaceAll("\\s+", " ").trim();
+                if (!text.isEmpty()) {
+                    if (text.length() > 4096) {
+                        text = text.substring(0, 4096) + "...";
+                    }
+                    notice.append(" [").append(document.path).append("] ").append(text);
+                }
+            } catch (IOException ignored) {
+                notice.append(" [").append(document.path).append(" could not be read]");
+            }
+            if (notice.length() >= 8000) {
+                break;
+            }
+        }
+        if (notice.length() > 8192) {
+            notice.setLength(8189);
+            notice.append("...");
+        }
+        model.upstreamNotice = notice.toString();
     }
 
     private static void registerIdentityPair(
@@ -1431,6 +1872,7 @@ final class SampleBankImporter {
         final boolean conflict;
         final boolean cancelled;
         final boolean published;
+        final boolean needsSourceReference;
         final String error;
         final CatalogPointer previous;
         final CatalogPointer pointer;
@@ -1440,6 +1882,7 @@ final class SampleBankImporter {
                 boolean conflict,
                 boolean cancelled,
                 boolean published,
+                boolean needsSourceReference,
                 String error,
                 CatalogPointer previous,
                 CatalogPointer pointer) {
@@ -1447,25 +1890,30 @@ final class SampleBankImporter {
             this.conflict = conflict;
             this.cancelled = cancelled;
             this.published = published;
+            this.needsSourceReference = needsSourceReference;
             this.error = error == null ? "" : error;
             this.previous = previous;
             this.pointer = pointer;
         }
 
         static ImportResult success(CatalogPointer previous, CatalogPointer pointer) {
-            return new ImportResult(true, false, false, true, "", previous, pointer);
+            return new ImportResult(true, false, false, true, false, "", previous, pointer);
         }
 
         static ImportResult conflict(String error) {
-            return new ImportResult(false, true, false, false, error, null, null);
+            return new ImportResult(false, true, false, false, false, error, null, null);
         }
 
         static ImportResult cancelled() {
-            return new ImportResult(false, false, true, false, "sample bank import was cancelled", null, null);
+            return new ImportResult(false, false, true, false, false, "sample bank import was cancelled", null, null);
+        }
+
+        static ImportResult needsSourceReference(String error) {
+            return new ImportResult(false, false, false, false, true, error, null, null);
         }
 
         static ImportResult failure(String error) {
-            return new ImportResult(false, false, false, false, error, null, null);
+            return new ImportResult(false, false, false, false, false, error, null, null);
         }
     }
 
@@ -1544,10 +1992,13 @@ final class SampleBankImporter {
     private static final class ManifestModel {
         final String sourceId;
         final String sourceVersion;
-        final byte[] rawBytes;
+        byte[] rawBytes;
         final List<ManifestEntry> entries = new ArrayList<>();
         final Set<String> references = new HashSet<>();
         boolean hasNotice;
+        boolean upstream;
+        String originalReference = "";
+        String upstreamNotice = "Local upstream sample map; no redistribution rights inferred.";
 
         ManifestModel(String sourceId, String sourceVersion, byte[] rawBytes) {
             this.sourceId = sourceId;
@@ -1561,8 +2012,15 @@ final class SampleBankImporter {
         final String variant;
         final String relativePath;
         final String logicalPath;
-        final long compressedBytes;
-        final String sha256;
+        long compressedBytes;
+        String sha256;
+        final String mapName;
+        final String upstreamMap;
+        final String originalReference;
+        final String lookupReference;
+        final String originalBase;
+        final String effectiveBase;
+        final String pitchKey;
 
         ManifestEntry(
                 String alias,
@@ -1571,17 +2029,82 @@ final class SampleBankImporter {
                 String logicalPath,
                 long compressedBytes,
                 String sha256) {
+            this(alias, variant, relativePath, logicalPath, compressedBytes, sha256,
+                    alias, alias, "", "", "", "", "");
+        }
+
+        ManifestEntry(
+                String alias,
+                String variant,
+                String relativePath,
+                String logicalPath,
+                long compressedBytes,
+                String sha256,
+                String mapName,
+                String upstreamMap,
+                String originalReference,
+                String lookupReference,
+                String originalBase,
+                String effectiveBase,
+                String pitchKey) {
             this.alias = alias;
             this.variant = variant;
             this.relativePath = relativePath;
             this.logicalPath = logicalPath;
             this.compressedBytes = compressedBytes;
             this.sha256 = sha256;
+            this.mapName = mapName;
+            this.upstreamMap = upstreamMap;
+            this.originalReference = originalReference;
+            this.lookupReference = lookupReference;
+            this.originalBase = originalBase;
+            this.effectiveBase = effectiveBase;
+            this.pitchKey = pitchKey;
         }
     }
 
-    private static final class ImportFailure extends IOException {
+    private static final class UpstreamEntryDraft {
+        final String mapName;
+        final String base;
+        final String pitchKey;
+        final int variant;
+        final String relativePath;
+
+        UpstreamEntryDraft(String mapName, String base, String pitchKey, int variant, String relativePath) {
+            this.mapName = mapName;
+            this.base = base;
+            this.pitchKey = pitchKey;
+            this.variant = variant;
+            this.relativePath = relativePath;
+        }
+    }
+
+    private static final class UpstreamIdentity {
+        final String sourceId;
+        final String sourceVersion;
+        final String originalReference;
+        final String lookupReference;
+
+        UpstreamIdentity(
+                String sourceId,
+                String sourceVersion,
+                String originalReference,
+                String lookupReference) {
+            this.sourceId = sourceId;
+            this.sourceVersion = sourceVersion;
+            this.originalReference = originalReference;
+            this.lookupReference = lookupReference;
+        }
+    }
+
+    private static class ImportFailure extends IOException {
         ImportFailure(String message) {
+            super(message);
+        }
+    }
+
+    private static final class MissingSourceReference extends ImportFailure {
+        MissingSourceReference(String message) {
             super(message);
         }
     }

@@ -12,6 +12,10 @@
 
 namespace skotel {
 
+// Converts a pinned Strudel github: identity into its raw GitHub URL. The
+// conversion is local and is used only for catalog identity matching.
+std::string github_http_identity(std::string_view identity);
+
 class SampleSlot;
 
 class SampleAssetSource {
