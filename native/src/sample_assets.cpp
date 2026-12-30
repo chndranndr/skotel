@@ -6,6 +6,7 @@
 #define MINIAUDIO_IMPLEMENTATION
 #include "miniaudio.h"
 
+#include <algorithm>
 #include <charconv>
 #include <cmath>
 #include <filesystem>

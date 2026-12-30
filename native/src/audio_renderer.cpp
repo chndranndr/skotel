@@ -35,6 +35,8 @@ void AudioRenderer::clear_voices() noexcept {
     for (Voice& voice : retiring_voices_) {
         release_voice(voice);
     }
+    voice_end_ = 0;
+    retiring_end_ = 0;
 }
 
 void AudioRenderer::release_voice(Voice& voice) noexcept {
@@ -165,6 +167,7 @@ bool AudioRenderer::start_event(const ScheduledEvent& event, std::int64_t frame)
         if (tail->active) {
             release_voice(*tail);
         }
+        retiring_end_ = std::max(retiring_end_, static_cast<std::size_t>(tail - retiring_voices_) + 1);
         *tail = *oldest;
         tail->retiring = true;
         tail->retire_start_frame = frame;
@@ -203,6 +206,7 @@ bool AudioRenderer::start_event(const ScheduledEvent& event, std::int64_t frame)
     }
 
 
+    voice_end_ = std::max(voice_end_, static_cast<std::size_t>(free_voice - voices_) + 1);
     free_voice->active = true;
     free_voice->retiring = false;
     free_voice->begin_frame = event.begin_frame;
@@ -433,17 +437,21 @@ void AudioRenderer::render(float* interleaved_output, int frame_count) noexcept 
 
         float left_mix = 0.0F;
         float right_mix = 0.0F;
-        for (Voice& voice : voices_) {
-            mix_voice(voice, frame, left_mix, right_mix);
+        for (std::size_t i = 0; i < voice_end_; ++i) {
+            mix_voice(voices_[i], frame, left_mix, right_mix);
         }
-        for (Voice& voice : retiring_voices_) {
-            mix_voice(voice, frame, left_mix, right_mix);
+        for (std::size_t i = 0; i < retiring_end_; ++i) {
+            mix_voice(retiring_voices_[i], frame, left_mix, right_mix);
         }
 
         const std::size_t output_index = static_cast<std::size_t>(frame_index) * kAudioChannels;
         interleaved_output[output_index] = std::clamp(left_mix, -1.0F, 1.0F);
         interleaved_output[output_index + 1] = std::clamp(right_mix, -1.0F, 1.0F);
     }
+    // Trim once per buffer, not per sample. Interior holes keep their original
+    // positions so the mix order, cut groups and voice stealing stay identical.
+    while (voice_end_ > 0 && !voices_[voice_end_ - 1].active) --voice_end_;
+    while (retiring_end_ > 0 && !retiring_voices_[retiring_end_ - 1].active) --retiring_end_;
     state_.rendered_frames.fetch_add(frame_count, std::memory_order_release);
 }
 
