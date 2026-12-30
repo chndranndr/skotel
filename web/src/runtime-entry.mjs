@@ -545,8 +545,6 @@ Object.defineProperty(globalThis, '__skotelSetState', {
 });
 globalThis.skotel = { update, query };
 
-// Keep these references alive in minified builds and make the sync boundary
-// obvious to host diagnostics without adding another evaluation API.
 void activeSource;
 void stateGeneration;
 void Hap;
