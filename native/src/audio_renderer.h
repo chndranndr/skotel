@@ -77,6 +77,9 @@ private:
     SpscEventQueue<ScheduledEvent, kEventQueueCapacity>& events_;
     Voice voices_[kMaxVoices]{};
     Voice retiring_voices_[kMaxVoices]{};
+    // Exclusive ends of the potentially active prefixes; never move live voices.
+    std::size_t voice_end_ = 0;
+    std::size_t retiring_end_ = 0;
     std::uint64_t next_voice_order_ = 0;
     ScheduledEvent pending_event_{};
     bool has_pending_event_ = false;
