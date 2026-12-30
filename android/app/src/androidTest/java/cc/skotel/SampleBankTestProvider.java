@@ -20,7 +20,6 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.Map;
 
-/** A deterministic SAF tree used by the import instrumentation scenario. */
 public final class SampleBankTestProvider extends DocumentsProvider {
     static volatile String mode = "valid";
 

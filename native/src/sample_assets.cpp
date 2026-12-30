@@ -1742,7 +1742,6 @@ bool SampleAssetStore::pin(SampleSlot* slot, const PreparedSample* sample) noexc
             return shared_slot != nullptr && shared_slot.get() == slot;
         });
     if (!registered) {
-        // Locate the stable catalog owner for this slot before retaining it.
         const auto catalog_slot = std::find_if(
             impl_->source_order.begin(), impl_->source_order.end(), [slot](const SampleAssetEntry& entry) {
                 return entry.slot.get() == slot;
